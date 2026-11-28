@@ -156,16 +156,30 @@
             <!-- Store Filter Bar -->
             {% if stores %}
             <div class="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4" x-data="sortFilterApp()">
-                <!-- Store Filters -->
-                <div class="flex flex-wrap gap-2 items-center">
-                    <div class="text-sm font-medium text-textMuted py-1">Filter by Store:</div>
-                    <template x-for="store in allStores" :key="store">
-                        <button @click="toggleStore(store)" :class="selectedStores.includes(store)
+                <!-- Store Filters. Collapsed (the default on every load) shows
+                     only the pills that fit on the first row, then "+N more".
+                     Which pills fit is measured, since names vary in width. -->
+                <div class="flex flex-wrap gap-2 items-center flex-1 min-w-0" x-ref="pills"
+                    x-init="$nextTick(() => fitFirstRow()); document.fonts?.addEventListener('loadingdone', () => fitFirstRow())"
+                    @resize.window.debounce.150ms="fitFirstRow()">
+                    <!-- Own line on phones, so the first row is all pills -->
+                    <div class="text-sm font-medium text-textMuted py-1 w-full sm:w-auto">Filter by Store:</div>
+                    <template x-for="(store, i) in allStores" :key="store">
+                        <button data-pill x-show="expanded || i < visibleCount" @click="toggleStore(store)" :class="selectedStores.includes(store)
                                 ? 'bg-blue-600 text-white hover:bg-blue-700'
                                 : 'bg-bgSkeleton text-textMuted hover:bg-bgHover'"
                             class="px-3 py-1 rounded-full text-xs font-semibold transition-colors" x-text="store">
                         </button>
                     </template>
+                    <button x-show="!expanded && visibleCount < allStores.length" x-ref="more"
+                        @click="expanded = true" :aria-expanded="expanded"
+                        class="px-3 py-1 rounded-full text-xs font-semibold border border-borderInput text-textMuted hover:bg-bgHover transition-colors"
+                        x-text="moreLabel()">
+                    </button>
+                    <button x-show="expanded && hiddenWhenCollapsed()" @click="collapse()" :aria-expanded="expanded"
+                        class="px-3 py-1 rounded-full text-xs font-semibold border border-borderInput text-textMuted hover:bg-bgHover transition-colors">
+                        Show less
+                    </button>
                     <button x-show="selectedStores.length > 0" @click="clearFilter()"
                         class="px-3 py-1 text-xs text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300">
                         Clear
@@ -199,6 +213,55 @@
                     allStores: storesData,
                     selectedStores: [],
                     sort: 'desc',
+                    expanded: false,
+                    visibleCount: storesData.length,
+                    fullFit: storesData.length,  // pills on row one, with nothing hidden
+
+                    // Collapsed: as many pills as fit on the first row, leaving
+                    // room there for the "+N more" pill. Measured in one pass
+                    // by toggling display directly; Alpine then applies the
+                    // result. A newer run (resize, fonts loading) wins.
+                    async fitFirstRow() {
+                        const run = this.fitRun = (this.fitRun || 0) + 1;
+                        if (this.expanded) return;
+                        this.visibleCount = this.allStores.length;
+                        await this.$nextTick();
+                        if (run !== this.fitRun || this.expanded) return;
+                        const pills = [...this.$refs.pills.querySelectorAll('[data-pill]')];
+                        const more = this.$refs.more;
+                        if (!pills.length) return;
+                        // Pills and the "+N more" pill share a height, so the
+                        // same offsetTop means the same row.
+                        const rowTop = pills[0].offsetTop;
+                        const onRowOne = el => Math.abs(el.offsetTop - rowTop) < 4;
+                        const n = pills.filter(onRowOne).length;
+                        this.fullFit = n;
+                        if (n >= pills.length) return;
+                        more.style.display = '';
+                        let k = n;
+                        for (; k > 0; k--) {
+                            more.textContent = `+${pills.length - k} more`;
+                            pills.forEach((el, i) => { el.style.display = i < k ? '' : 'none'; });
+                            if (onRowOne(more)) break;
+                        }
+                        pills.forEach(el => { el.style.display = ''; });
+                        this.visibleCount = k;
+                    },
+
+                    hiddenWhenCollapsed() {
+                        return this.fullFit < this.allStores.length;
+                    },
+
+                    moreLabel() {
+                        const hidden = this.allStores.slice(this.visibleCount);
+                        const picked = hidden.filter(s => this.selectedStores.includes(s)).length;
+                        return `+${hidden.length} more` + (picked ? ` (${picked} selected)` : '');
+                    },
+
+                    collapse() {
+                        this.expanded = false;
+                        this.fitFirstRow();
+                    },
 
                     toggleStore(store) {
                         if (this.selectedStores.includes(store)) {
