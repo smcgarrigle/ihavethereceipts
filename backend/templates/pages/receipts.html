@@ -3,7 +3,7 @@
 {% block title %}Receipts - The Receipts{% endblock %}
 
 {% block content %}
-<div class="space-y-6">
+<div class="space-y-4 sm:space-y-6">
     <!-- Page Header -->
     <div>
         <h1 class="text-3xl font-bold text-textBase">Receipts</h1>
@@ -11,9 +11,13 @@
     </div>
 
     <!-- Upload Section -->
-    <div class="bg-bgCard rounded-lg shadow dark:shadow-gray-900/50 p-6">
-        <div class="mb-4">
-            <h2 class="text-lg font-semibold text-textBase mb-3">Upload Receipt</h2>
+    <!-- Phones: Upload & Process must stay above the fold with a file picked
+         (Samsung S25 Chrome, ~510px visible). Spacing here is tighter below
+         sm, and the picked file's name replaces the drop zone's prompt
+         instead of adding a line. tests/test_receipts_upload_fold_ui.py -->
+    <div class="bg-bgCard rounded-lg shadow dark:shadow-gray-900/50 p-4 sm:p-6">
+        <div class="mb-3 sm:mb-4">
+            <h2 class="text-lg font-semibold text-textBase mb-2 sm:mb-3">Upload Receipt</h2>
             <!-- The heading plus three buttons on one row overflowed narrow
                  viewports and scrolled the page sideways. The heading now owns
                  its line; the methods share a second one — equal thirds on
@@ -79,15 +83,15 @@
             <label for="receipt-file" class="block cursor-pointer" @dragover.prevent="isDragging = true"
                 @dragleave.prevent="isDragging = false"
                 @drop.prevent="isDragging = false; document.getElementById('receipt-file').files = $event.dataTransfer.files; selectedFile = $event.dataTransfer.files[0]">
-                <div class="border-2 border-dashed border-borderInput rounded-lg px-8 py-5 transition-all duration-200 flex flex-col items-center justify-center gap-5"
+                <div class="border-2 border-dashed border-borderInput rounded-lg px-4 py-4 sm:px-8 sm:py-5 transition-all duration-200 flex flex-col items-center justify-center gap-3 sm:gap-5"
                     :class="isDragging ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'hover:border-blue-400 dark:hover:border-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20'">
-                    <svg class="h-12 w-12 text-textSubtle" stroke="currentColor" fill="none"
+                    <svg class="h-10 w-10 sm:h-12 sm:w-12 text-textSubtle" stroke="currentColor" fill="none"
                         viewBox="0 0 48 48">
                         <path
                             d="M28 8H12a4 4 0 00-4 4v20m32-12v8m0 0v8a4 4 0 01-4 4H12a4 4 0 01-4-4v-4m32-4l-3.172-3.172a4 4 0 00-5.656 0L28 28M8 32l9.172-9.172a4 4 0 015.656 0L28 28m0 0l4 4m4-24h8m-4-4v8m-12 4h.02"
                             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
                     </svg>
-                    <div class="flex flex-col items-center gap-1 text-center">
+                    <div x-show="!selectedFile" class="flex flex-col items-center gap-1 text-center">
                         <span class="text-sm font-medium text-textBase">
                             Click anywhere to upload or drag and drop
                         </span>
@@ -95,18 +99,21 @@
                             PNG, JPG, PDF up to 10MB
                         </span>
                     </div>
+                    <div x-show="selectedFile" style="display: none" class="flex flex-col items-center gap-1 text-center w-full min-w-0">
+                        <span class="text-sm font-medium text-textBase max-w-full break-all">
+                            Selected: <span class="text-blue-600 dark:text-blue-400" x-text="selectedFile?.name"></span>
+                        </span>
+                        <span class="text-xs text-textMuted">
+                            Click to choose a different file
+                        </span>
+                    </div>
                 </div>
                 <input id="receipt-file" name="file" type="file" class="sr-only" accept="image/*,.pdf"
                     @change="selectedFile = $event.target.files[0]" />
             </label>
 
-            <!-- File name display -->
-            <div x-show="selectedFile" class="mt-2 text-sm text-textMuted font-medium">
-                Selected: <span class="text-blue-600 dark:text-blue-400" x-text="selectedFile?.name"></span>
-            </div>
-
             <!-- Upload Button -->
-            <div class="mt-4 flex flex-col items-end gap-2">
+            <div class="mt-3 sm:mt-4 flex flex-col items-end gap-2">
                 <button type="submit"
                     class="px-6 py-2 text-white rounded-lg transition-all duration-300 flex items-center space-x-2 shadow-sm font-semibold"
                     :class="selectedFile && !uploading ? 'bg-blue-500 hover:bg-blue-600 ring-2 ring-blue-500/50 scale-[1.02] shadow-md' : 'bg-blue-600 hover:bg-blue-700 disabled:bg-bgSkeleton disabled:text-textMuted disabled:shadow-none'"
