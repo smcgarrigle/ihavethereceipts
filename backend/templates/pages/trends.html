@@ -343,7 +343,8 @@
             </div>
         </div>
 
-        <div hx-get="/api/trends/fragment/thermal-grid"
+        <div id="thermal-grid"
+             hx-get="/api/trends/fragment/thermal-grid"
              hx-trigger="load, change from:form"
              hx-include="#time_range_input, [name='stores']"
              class="w-full">
