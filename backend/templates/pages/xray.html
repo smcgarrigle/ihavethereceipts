@@ -64,6 +64,39 @@
         font-weight: 700;
         color: var(--text-muted);
     }
+    /* Volatility row price tip */
+    .vol-row { position: relative; }
+    .vol-hit { cursor: pointer; border-radius: 4px; }
+    .vol-hit:hover, .vol-hit[aria-expanded="true"] { background: var(--bg-skeleton); }
+    .vol-hit:focus-visible { outline: 2px solid var(--text-base); outline-offset: 2px; }
+    .vol-tip {
+        position: absolute;
+        top: calc(100% - 0.25rem);
+        left: 1rem;
+        right: 1rem;
+        max-width: 26rem;
+        margin-left: auto;
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 6px 10px;
+        border-radius: 6px;
+        background: var(--bg-card);
+        border: 1px solid var(--border-default);
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+        pointer-events: none;
+        font-size: 0.65rem;
+        line-height: 1.4;
+        color: var(--text-muted);
+    }
+    .vol-tip.vol-tip-above { top: auto; bottom: calc(100% + 0.25rem); }
+    .vol-tip-title { font-weight: 700; color: var(--text-base); font-size: 0.7rem; }
+    .vol-tip-heading { margin-top: 3px; font-weight: 700; color: var(--text-base); }
+    .vol-tip-line { display: flex; gap: 6px; align-items: baseline; }
+    .vol-tip-key { flex: 0 0 3.5rem; font-weight: 700; color: var(--text-base); }
+    .vol-tip-store { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vol-tip-price { font-family: 'Inter', monospace; font-weight: 700; color: var(--text-base); white-space: nowrap; }
     /* Range bars for volatility */
     .range-bar {
         position: relative;
@@ -310,7 +343,27 @@
                 <div class="xray-subtitle">Items with the widest price swings — are you overpaying sometimes?</div>
 
                 <template x-for="(item, i) in data.price_volatility" :key="i">
-                    <div class="hbar" style="margin-bottom: 0.5rem;">
+                    <!-- Hover, focus or tap a row for where the low and high
+                         prices were paid. Hover is mouse-only: a tap also
+                         fires emulated mouseenter/mouseleave, and the trailing
+                         leave closed the tip it had just opened. Click only
+                         ever opens (a tap fires focus then click); tapping
+                         elsewhere, blur and Escape close. The tip is the
+                         row's description, so a screen reader hears it on
+                         focus. -->
+                    <div class="vol-row" @click.outside="activeVol === i && (activeVol = null)">
+                    <div class="hbar vol-hit" style="margin-bottom: 0.5rem;"
+                         role="button" tabindex="0"
+                         :aria-expanded="activeVol === i"
+                         :aria-describedby="item.low ? 'vol-tip-' + i : null"
+                         @pointerenter="$event.pointerType === 'mouse' && (activeVol = i)"
+                         @pointerleave="$event.pointerType === 'mouse' && activeVol === i && (activeVol = null)"
+                         @focus="activeVol = i"
+                         @blur="activeVol = null"
+                         @click="activeVol = i"
+                         @keydown.enter.prevent="activeVol = (activeVol === i ? null : i)"
+                         @keydown.space.prevent="activeVol = (activeVol === i ? null : i)"
+                         @keydown.escape="activeVol = null">
                         <div class="hbar-label" x-text="item.name" :title="item.name"></div>
                         <div class="hbar-track" style="position:relative">
                             <!-- Range bar showing min→max spread as a ratio to
@@ -343,6 +396,34 @@
                                   style="font-size:0.6rem; display:block; line-height:1.2"
                                   x-text="'$' + item.avg.toFixed(2) + (item.basis === 'each' ? ' each' : '/' + item.basis)"></span>
                         </div>
+                    </div>
+                    <template x-if="item.low">
+                        <div class="vol-tip" role="tooltip" :id="'vol-tip-' + i"
+                             x-show="activeVol === i"
+                             :class="i >= data.price_volatility.length - 4 ? 'vol-tip-above' : ''">
+                            <span class="vol-tip-title" x-text="item.name"></span>
+                            <span class="vol-tip-line">
+                                <span class="vol-tip-key">Lowest</span>
+                                <span class="vol-tip-price" x-text="unitPrice(item.low.price, item.basis)"></span>
+                                <span x-text="item.low.store + (item.low.date ? ' · ' + shortDate(item.low.date) : '')"></span>
+                            </span>
+                            <span class="vol-tip-line">
+                                <span class="vol-tip-key">Highest</span>
+                                <span class="vol-tip-price" x-text="unitPrice(item.high.price, item.basis)"></span>
+                                <span x-text="item.high.store + (item.high.date ? ' · ' + shortDate(item.high.date) : '')"></span>
+                            </span>
+                            <span class="vol-tip-heading" x-text="item.stores.length === 1 ? 'All at one store' : 'By store, cheapest first'"></span>
+                            <template x-for="s in item.stores" :key="s.store">
+                                <span class="vol-tip-line">
+                                    <span class="vol-tip-store" x-text="s.store"></span>
+                                    <span class="vol-tip-price" x-text="s.min === s.max
+                                        ? unitPrice(s.min, item.basis)
+                                        : unitPrice(s.min, item.basis) + ' – ' + unitPrice(s.max, item.basis)"></span>
+                                    <span x-text="plural(s.count, 'buy')"></span>
+                                </span>
+                            </template>
+                        </div>
+                    </template>
                     </div>
                 </template>
 
@@ -549,6 +630,24 @@ function xrayDashboard() {
         // Which complexity dot is pinned open, by index. Click-to-open, because the
         // native title tooltip only appears on hover and never on touch.
         activeDot: null,
+        // Which volatility row's price tip is open, by index.
+        activeVol: null,
+
+        /** "$0.494/lb", "$12.94/lb", "$1.29 each". Three decimals under a dollar,
+         * since some items cost a few cents per fl oz and two places would
+         * show their low and high as the same number. */
+        unitPrice(price, basis) {
+            const p = Number(price);
+            const text = '$' + p.toFixed(p < 1 ? 3 : 2);
+            return basis === 'each' ? text + ' each' : text + '/' + basis;
+        },
+
+        /** "2026-05-28" → "May 28, 2026", read as a calendar day (no timezone shift). */
+        shortDate(iso) {
+            const [y, m, d] = iso.split('-').map(Number);
+            return new Date(y, m - 1, d).toLocaleDateString(undefined,
+                { month: 'short', day: 'numeric', year: 'numeric' });
+        },
 
         /** Position on the volatility axis, as a % of the dearest item's max price.
          *

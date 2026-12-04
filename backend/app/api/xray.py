@@ -7,6 +7,7 @@ the hidden stories inside grocery receipt data.
 import logging
 from collections import defaultdict
 from datetime import datetime, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session, joinedload
@@ -19,6 +20,48 @@ logger = logging.getLogger(__name__)
 from app.api.analytics import _get_analytics_exclusions, _is_excluded  # noqa: E402
 
 router = APIRouter()
+
+
+def _store_name(line: ReceiptItem) -> str:
+    receipt = line.receipt
+    return receipt.store.name if receipt and receipt.store else "Unknown store"
+
+
+def _where_paid(series: list[tuple[ReceiptItem, float]]) -> dict[str, Any]:
+    """Where the lowest and highest per-unit prices in a series were paid.
+
+    For the radar's tooltip: the cheapest and dearest purchase with store and
+    date, and each store's own low and high. Prices are on the series' one
+    basis, so every figure here is in the same unit as the row's average.
+    Kept to four decimals because some items cost under a cent per fl oz.
+    A tie goes to the most recent purchase, which is the one worth acting on.
+    """
+
+    def point(line: ReceiptItem, price: float) -> dict[str, Any]:
+        day = line.receipt.purchase_date if line.receipt else None
+        return {
+            "price": round(price, 4),
+            "store": _store_name(line),
+            "date": day.date().isoformat() if day else None,
+        }
+
+    def recency(pair: tuple[ReceiptItem, float]) -> int:
+        day = pair[0].receipt.purchase_date if pair[0].receipt else None
+        return day.toordinal() if day else 0
+
+    low = min(series, key=lambda p: (p[1], -recency(p)))
+    high = max(series, key=lambda p: (p[1], recency(p)))
+
+    by_store: dict[str, list[float]] = defaultdict(list)
+    for line, price in series:
+        by_store[_store_name(line)].append(price)
+    stores = [
+        {"store": name, "min": round(min(ps), 4), "max": round(max(ps), 4), "count": len(ps)}
+        for name, ps in by_store.items()
+    ]
+    stores.sort(key=lambda s: (s["min"], s["store"]))
+
+    return {"low": point(*low), "high": point(*high), "stores": stores}
 
 
 @router.get("/receipt-xray")
@@ -101,6 +144,7 @@ def receipt_xray_data(db: Session = Depends(get_db)):
                     "spread": round(spread, 2),
                     "spread_pct": round(spread_pct, 1),
                     "count": len(prices),
+                    **_where_paid(series),
                 }
             )
 
