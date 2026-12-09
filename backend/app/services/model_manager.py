@@ -85,7 +85,15 @@ class ModelManager:
             logger.warning("GEMINI_API_KEY not set. ModelManager will not work.")
             self.client = None
         else:
-            self.client = genai.Client(api_key=self.api_key)
+            from google.genai import types
+
+            self.client = genai.Client(
+                api_key=self.api_key,
+                http_options=types.HttpOptions(
+                    timeout=15_000,
+                    retry_options=types.HttpRetryOptions(attempts=2),
+                ),
+            )
 
     def get_cached_models(self) -> dict[str, Any] | None:
         """Read models from disk if cache is valid."""
