@@ -24,6 +24,7 @@ def _search_items(q: str, db: Session, limit: int = 12) -> list[dict]:
     """Return items matching *q* enriched with their most recent purchase info."""
     items = (
         db.query(Item)
+        .filter(Item.receipt_items.any())
         .filter(
             or_(
                 Item.name.ilike(f"{q}%"),
