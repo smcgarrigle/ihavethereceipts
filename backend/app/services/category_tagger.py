@@ -25,11 +25,25 @@ if os.getenv("TESTING") != "1":
 
 logger = logging.getLogger(__name__)
 
+
+def _build_gemini_client(key: str) -> genai.Client:
+    """Create a Gemini client with a 30s per-request timeout and no hidden SDK retries."""
+    from google.genai import types
+
+    return genai.Client(
+        api_key=key,
+        http_options=types.HttpOptions(
+            timeout=30_000,
+            retry_options=types.HttpRetryOptions(attempts=1),
+        ),
+    )
+
+
 # Configure Gemini
 api_key = os.getenv("GEMINI_API_KEY")
 client = None
 if api_key:
-    client = genai.Client(api_key=api_key)
+    client = _build_gemini_client(api_key)
 
 
 def is_retryable(e):

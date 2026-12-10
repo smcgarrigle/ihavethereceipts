@@ -16,6 +16,8 @@ import threading
 from collections import OrderedDict
 from collections.abc import Sequence
 
+import httpx
+
 MAX_RECEIPTS = 50  # receipts kept, oldest dropped first
 MAX_LINES = 20  # lines kept per receipt
 
@@ -80,6 +82,8 @@ def describe_model_failure(model: str | None, exc: Exception, task: str) -> str:
         reason = reasons.get(code)
         if reason:
             detail += f": {reason}"
+    elif isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        detail = "timed out"
     else:
         detail = type(exc).__name__
     return f"{model} unavailable for {task} ({detail})."

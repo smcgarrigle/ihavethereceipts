@@ -194,6 +194,8 @@ def review_receipt(request: Request, receipt_id: int, db: Session = Depends(get_
         raise HTTPException(status_code=404, detail="Receipt not found")
 
     if receipt.status in ["pending", "processing"]:
+        import html as html_lib
+
         from app.core.config import settings
         from app.services.model_manager import model_manager
 
@@ -207,6 +209,8 @@ def review_receipt(request: Request, receipt_id: int, db: Session = Depends(get_
         backend_type = settings.OCR_BACKEND
         backend_url = settings.OCR_BACKEND_URL
         local_model = settings.OCR_MODEL
+        session_dict = request.scope.get("session") or {}
+        csrf_token = html_lib.escape(str(session_dict.get("csrf_token", "")))
 
         return HTMLResponse(f"""
         <!DOCTYPE html>
@@ -214,6 +218,7 @@ def review_receipt(request: Request, receipt_id: int, db: Session = Depends(get_
         <head>
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <meta name="csrf-token" content="{csrf_token}">
             <title>Receipts &gt; Processing Receipt #{receipt_id} — The Receipts</title>
             <link rel="stylesheet" href="/static/css/tailwind.css">
             <style>
@@ -266,14 +271,23 @@ def review_receipt(request: Request, receipt_id: int, db: Session = Depends(get_
         <body class="h-full flex flex-col items-center justify-center p-4 bg-gray-900">
             <div class="w-full max-w-2xl bg-black rounded border-2 border-gray-800 p-1 relative overflow-hidden shadow-[0_0_20px_rgba(34,197,94,0.15)]">
                 <!-- Top Bar -->
-                <div class="bg-gray-800 flex justify-between items-center px-3 py-1 mb-1 shadow-sm">
+                <div class="bg-gray-800 flex justify-between items-center px-3 py-1.5 mb-1 shadow-sm gap-2">
                     <span class="text-xs font-mono text-gray-400 tracking-wider">TERM // GROCERY_OCR</span>
-                    <span class="text-[10px] font-mono text-green-500 animate-pulse">CONNECTING</span>
+                    <div class="flex items-center gap-3">
+                        <span id="term-status-badge" class="text-[10px] font-mono text-green-500 animate-pulse">CONNECTING</span>
+                        <button id="retry-ocr-btn" type="button" onclick="retryOcr()"
+                            class="text-[10px] font-mono uppercase px-2 py-0.5 rounded border border-gray-600 bg-gray-900 text-gray-200 hover:border-green-500 hover:text-green-400 transition-colors">
+                            Retry OCR
+                        </button>
+                        <a href="/receipts" class="text-[10px] font-mono uppercase text-gray-400 hover:text-gray-200 transition-colors">
+                            Receipts
+                        </a>
+                    </div>
                 </div>
 
                 <!-- Terminal Window -->
                 <div class="bg-black scanline relative h-80 sm:h-96 w-full p-4 overflow-hidden flex flex-col justify-end">
-                    <div id="term-output" class="text-green-500 font-mono text-xs sm:text-sm tracking-wide leading-relaxed space-y-1 block max-h-full overflow-hidden transition-all break-words">
+                    <div id="term-output" class="text-green-500 font-mono text-xs sm:text-sm tracking-wide leading-relaxed space-y-1 block max-h-full overflow-y-auto transition-all break-words">
                     </div>
                 </div>
 
@@ -354,20 +368,61 @@ def review_receipt(request: Request, receipt_id: int, db: Session = Depends(get_
 
                 let lineIdx = 0;
                 let eventIdx = 0;
+                let pollInterval = null;
+                let pollTicks = 0;
+                const hexWindow = [];
 
-                // Add a node before the blinking cursor and keep the newest line
-                // in view: the box is overflow-hidden, so without the scroll
-                // every line past the first screenful was cut off.
-                function append(node) {{
+                function isNearBottom() {{
+                    return term.scrollHeight - term.scrollTop - term.clientHeight <= 32;
+                }}
+
+                function refreshCursor(autoScroll) {{
                     const old = document.getElementById('blinker');
                     if (old) old.remove();
-                    term.appendChild(node);
                     const blinker = document.createElement('span');
                     blinker.className = 'cursor-blink';
                     blinker.innerText = '█';
                     blinker.id = 'blinker';
                     term.appendChild(blinker);
-                    term.scrollTop = term.scrollHeight;
+                    if (autoScroll) {{
+                        term.scrollTop = term.scrollHeight;
+                    }}
+                }}
+
+                function clearPollActivity() {{
+                    const el = document.getElementById('poll-activity');
+                    if (el) el.remove();
+                }}
+
+                // Add a real log line before the blinking cursor and keep the
+                // newest line in view while leaving the container scrollable.
+                function append(node) {{
+                    clearPollActivity();
+                    const old = document.getElementById('blinker');
+                    if (old) old.remove();
+                    term.appendChild(node);
+                    refreshCursor(true);
+                }}
+
+                // Update a single rolling heartbeat line in place so long OCR
+                // waits never push warnings off the screen with endless hex.
+                function updatePollActivity() {{
+                    const stickToBottom = isNearBottom();
+                    pollTicks++;
+                    const gibberish = Array.from({{length: 4}}, () => Math.floor(Math.random() * 16).toString(16)).join('');
+                    hexWindow.push('0x' + gibberish);
+                    if (hexWindow.length > 6) hexWindow.shift();
+                    let el = document.getElementById('poll-activity');
+                    if (!el) {{
+                        const old = document.getElementById('blinker');
+                        if (old) old.remove();
+                        el = document.createElement('span');
+                        el.id = 'poll-activity';
+                        el.className = 'text-green-600';
+                        term.appendChild(el);
+                    }}
+                    el.textContent = '[WAIT ' + (pollTicks * 2) + 's] ' + hexWindow.join(' ') + ' ';
+                    refreshCursor(stickToBottom);
                 }}
 
                 function writeLine(text) {{
@@ -416,13 +471,18 @@ def review_receipt(request: Request, receipt_id: int, db: Session = Depends(get_
                 }}
 
                 function startPolling() {{
-                    const pollInterval = setInterval(() => {{
+                    if (pollInterval) return;
+                    const badge = document.getElementById('term-status-badge');
+                    if (badge) badge.textContent = 'POLLING';
+                    pollInterval = setInterval(() => {{
                         fetch('/api/receipts/' + receiptId + '/status')
                             .then(res => res.json())
                             .then(data => {{
                                 showNewWarnings(data);
                                 if (data.status === 'completed' || data.status === 'failed') {{
                                     clearInterval(pollInterval);
+                                    pollInterval = null;
+                                    clearPollActivity();
                                     writeLine(" ");
                                     if (data.status === 'completed') {{
                                         writeLine("==== JSON DATA EXTRACTED ====");
@@ -436,13 +496,40 @@ def review_receipt(request: Request, receipt_id: int, db: Session = Depends(get_
                                         window.location.reload();
                                     }}, 1500);
                                 }} else {{
-                                    // Add gibberish processing hex
-                                    const gibberish = Array.from({{length: 4}}, () => Math.floor(Math.random()*16).toString(16)).join('');
-                                    append(document.createTextNode(' 0x'+gibberish));
+                                    updatePollActivity();
                                 }}
                             }})
                             .catch(e => console.error(e));
                     }}, 2000);
+                }}
+
+                function retryOcr() {{
+                    const btn = document.getElementById('retry-ocr-btn');
+                    const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+                    if (btn) {{
+                        btn.disabled = true;
+                        btn.textContent = 'Retrying...';
+                    }}
+                    writeWarning('Manual retry requested — restarting OCR task...');
+                    fetch('/api/receipts/' + receiptId + '/reprocess', {{
+                        method: 'POST',
+                        headers: {{ 'X-CSRF-Token': csrf }}
+                    }})
+                        .then(res => {{
+                            if (!res.ok) throw new Error('HTTP ' + res.status);
+                            pollTicks = 0;
+                            hexWindow.length = 0;
+                            startPolling();
+                        }})
+                        .catch(err => {{
+                            writeWarning('Retry request failed (' + err.message + ').');
+                        }})
+                        .finally(() => {{
+                            if (btn) {{
+                                btn.disabled = false;
+                                btn.textContent = 'Retry OCR';
+                            }}
+                        }});
                 }}
 
                 // Boot delay

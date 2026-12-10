@@ -98,3 +98,81 @@ def test_run_warnings_print_in_orange(client, db):
         text = page.locator("#term-output").inner_text()
         assert text.index(BUSY) < text.index(HOSTILE[:20]) < text.index("EXTRACTED")
         browser.close()
+
+
+def test_processing_terminal_is_scrollable_and_exposes_csrf_retry(client, db):
+    receipt = Receipt(image_path="x.jpg", status="processing", purchase_date=datetime(2026, 1, 1))
+    db.add(receipt)
+    db.commit()
+
+    html = client.get(f"/receipts/{receipt.id}/review").text
+    assert "TERM // GROCERY_OCR" in html
+    assert 'id="term-output"' in html
+    # #term-output must allow vertical scrolling rather than clipping overflow.
+    term_line = next(line for line in html.splitlines() if 'id="term-output"' in line)
+    assert "overflow-y-auto" in term_line
+    assert "overflow-hidden" not in term_line
+    assert 'name="csrf-token"' in html
+    assert 'id="retry-ocr-btn"' in html
+    assert f'const receiptId = "{receipt.id}";' in html
+    assert "'/api/receipts/' + receiptId + '/reprocess'" in html
+
+
+@pytest.mark.e2e
+def test_long_polling_does_not_push_warnings_off_screen_and_retry_posts_csrf(client, db):
+    receipt = Receipt(image_path="x.jpg", status="processing", purchase_date=datetime(2026, 1, 1))
+    db.add(receipt)
+    db.commit()
+    html = client.get(f"/receipts/{receipt.id}/review").text
+
+    reprocess_headers: dict[str, str] = {}
+
+    def handle(route: Route) -> None:
+        path = route.request.url[len(ORIGIN) :].split("?")[0]
+        if path.startswith("/static/"):
+            route.fulfill(path=str(STATIC_DIR / path[len("/static/") :]))
+        elif path == f"/api/receipts/{receipt.id}/status":
+            route.fulfill(
+                content_type="application/json",
+                body=json.dumps(
+                    {"status": "processing", "warnings": [BUSY + " Trying gemini-3.6-flash."]}
+                ),
+            )
+        elif path == f"/api/receipts/{receipt.id}/reprocess":
+            reprocess_headers.update(route.request.headers)
+            route.fulfill(
+                content_type="application/json",
+                body=json.dumps({"status": "processing", "receipt_id": receipt.id}),
+            )
+        elif path == f"/receipts/{receipt.id}/review":
+            route.fulfill(content_type="text/html", body=html)
+        else:
+            route.fulfill(status=404, body="")
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.clock.install()
+        page.route(f"{ORIGIN}/**", handle)
+        page.goto(f"{ORIGIN}/receipts/{receipt.id}/review")
+
+        # Run past boot + 250+ polls (>8 minutes of simulated waiting). Previously
+        # this flooded #term-output with 250+ hex tokens and pushed warnings off screen.
+        for _ in range(520):
+            page.clock.run_for(1000)
+            page.wait_for_timeout(5)
+
+        box = page.locator("#term-output").bounding_box()
+        warn_box = page.locator("#term-output .text-orange-400").first.bounding_box()
+        assert box and warn_box
+        assert warn_box["y"] >= box["y"] - 1, (
+            "hex polling pushed the warning off the top of the box"
+        )
+        assert "[WAIT " in page.locator("#poll-activity").inner_text()
+
+        retry_btn = page.locator("#retry-ocr-btn")
+        assert retry_btn.is_visible()
+        retry_btn.click()
+        page.wait_for_timeout(50)
+        assert "x-csrf-token" in reprocess_headers
+        browser.close()

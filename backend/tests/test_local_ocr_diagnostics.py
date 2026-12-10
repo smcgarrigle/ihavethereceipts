@@ -225,3 +225,51 @@ class TestTheTimeoutBudgets:
 
         assert "did not finish" in error
         assert "OCR_TIMEOUT_SECONDS" in error, "no way to raise the limit offered"
+
+
+class TestGeminiTimeoutBudgets:
+    """Gemini's SDK defaults to timeout=None and 5 internal retries per call.
+
+    A stalled upload or generation socket blocked the background worker
+    indefinitely, while the processing terminal spun forever.
+    """
+
+    def test_gemini_client_sets_bounded_timeout_and_single_sdk_attempt(self, monkeypatch):
+        monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyRealLookingKey123")
+        monkeypatch.delenv("GEMINI_TIMEOUT_SECONDS", raising=False)
+        monkeypatch.setattr(ocr, "_gemini_client", None)
+        monkeypatch.setattr(
+            "app.services.model_manager.pinned_gemini_model", lambda: "gemini-flash"
+        )
+        monkeypatch.setattr(
+            "app.services.model_manager.model_manager.get_fallback_models", lambda: []
+        )
+        try:
+            ocr._init_gemini()
+            assert ocr._gemini_client is not None
+            http_opts = ocr._gemini_client._api_client._http_options
+            assert http_opts.timeout == 60_000, "Gemini client left HttpOptions.timeout unbounded"
+            assert http_opts.retry_options is not None
+            assert http_opts.retry_options.attempts == 1, (
+                "SDK retries must not multiply the timeout inside our model fallback loop"
+            )
+        finally:
+            ocr._gemini_client = None
+
+    def test_gemini_timeout_honors_env_override(self, monkeypatch):
+        monkeypatch.setenv("GEMINI_TIMEOUT_SECONDS", "90")
+        assert ocr._gemini_timeout_seconds() == 90.0
+
+    @pytest.mark.parametrize("bad", ["", "   ", "not-a-number", "0", "-15"])
+    def test_nonsense_gemini_timeout_falls_back_to_default(self, bad, monkeypatch):
+        monkeypatch.setenv("GEMINI_TIMEOUT_SECONDS", bad)
+        assert ocr._gemini_timeout_seconds() == ocr.DEFAULT_GEMINI_TIMEOUT_SECONDS
+
+    def test_category_tagger_client_sets_bounded_timeout(self):
+        from app.services import category_tagger
+
+        tagger_client = category_tagger._build_gemini_client("AIzaSyRealLookingKey123")
+        http_opts = tagger_client._api_client._http_options
+        assert http_opts.timeout == 30_000
+        assert http_opts.retry_options is not None
+        assert http_opts.retry_options.attempts == 1

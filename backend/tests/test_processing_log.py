@@ -97,6 +97,15 @@ def test_error_without_http_code_shows_its_type():
     assert line == "m unavailable for extraction (ValueError)."
 
 
+def test_httpx_timeout_describes_as_timed_out():
+    import httpx
+
+    line = processing_log.describe_model_failure(
+        "gemini-3.1-flash-lite", httpx.ReadTimeout("socket hung"), "extraction"
+    )
+    assert line == "gemini-3.1-flash-lite unavailable for extraction (timed out)."
+
+
 def test_busy_categorization_model_shows_in_receipt_status(client, db, monkeypatch):
     """The real batch fallback loop: first model 503s, second answers."""
     receipt = Receipt(image_path="x.jpg", status="processing", purchase_date=datetime(2026, 1, 1))

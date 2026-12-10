@@ -56,6 +56,9 @@ logger = logging.getLogger(__name__)
 # normal model on a normal receipt, short enough that a wrong address fails
 # while you are still looking at the screen. Override with OCR_TIMEOUT_SECONDS.
 DEFAULT_LOCAL_READ_TIMEOUT = 180.0
+# Per-request budget for Gemini API calls (upload + generation). Google's SDK
+# defaults HttpOptions.timeout to None (infinite wait) and 5 internal retries.
+DEFAULT_GEMINI_TIMEOUT_SECONDS = 60.0
 
 
 def get_backend() -> str:
@@ -881,6 +884,37 @@ _gemini_model = None
 _fallback_models: list[str] = []
 
 
+def _gemini_timeout_seconds() -> float:
+    """Per-request timeout for Gemini API calls, in seconds.
+
+    Google's GenAI SDK defaults ``HttpOptions.timeout`` to ``None``, which passes
+    ``timeout=None`` to ``httpx`` and blocks the worker thread forever when an
+    upload or generation socket stalls. Override with ``GEMINI_TIMEOUT_SECONDS``.
+    """
+    raw = os.getenv("GEMINI_TIMEOUT_SECONDS", "").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_GEMINI_TIMEOUT_SECONDS
+    return value if value > 0 else DEFAULT_GEMINI_TIMEOUT_SECONDS
+
+
+def gemini_http_options(timeout_seconds: float | None = None):
+    """Bounded ``HttpOptions`` for ``google.genai.Client``.
+
+    ``HttpOptions.timeout`` is in milliseconds. ``HttpRetryOptions(attempts=1)``
+    disables the SDK's hidden 5-attempt loop so timeouts do not multiply by 5
+    before our model-fallback loop can log a warning and switch models.
+    """
+    from google.genai import types
+
+    budget = _gemini_timeout_seconds() if timeout_seconds is None else timeout_seconds
+    return types.HttpOptions(
+        timeout=max(1, round(budget * 1000)),
+        retry_options=types.HttpRetryOptions(attempts=1),
+    )
+
+
 def _init_gemini():
     global _gemini_client, _gemini_model, _fallback_models
     if _gemini_client is not None:
@@ -900,7 +934,7 @@ def _init_gemini():
             "OCR_BACKEND=local to keep everything on this machine."
         )
 
-    _gemini_client = genai.Client(api_key=api_key)
+    _gemini_client = genai.Client(api_key=api_key, http_options=gemini_http_options())
     _gemini_model = pinned_gemini_model() or model_manager.get_best_model()
     _fallback_models = model_manager.get_fallback_models()
     logger.info(f"✓ Gemini OCR client initialized. Primary model: {_gemini_model}")
