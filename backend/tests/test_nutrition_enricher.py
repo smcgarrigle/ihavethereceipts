@@ -1,8 +1,17 @@
 from unittest.mock import patch
 
-from app.models import Category, Item
+from app.models import Category, Item, Receipt, ReceiptItem
 from app.models.nutrition_suggestion import NutritionSuggestion
 from app.services.nutrition_enricher import NutritionEnricher, get_enrichable_coverage
+
+
+def _attach_receipt_items(db, *items):
+    receipt = Receipt(status="completed", total_amount=10.0)
+    db.add(receipt)
+    db.flush()
+    for it in items:
+        db.add(ReceiptItem(receipt_id=receipt.id, item_id=it.id, quantity=1.0, price=2.50))
+    db.commit()
 
 
 def test_nutrition_enricher_suggestion_creation(db):
@@ -13,7 +22,8 @@ def test_nutrition_enricher_suggestion_creation(db):
 
     item = Item(name="Apple", normalized_name="apple", category_id=category.id, nutrients=None)
     db.add(item)
-    db.commit()
+    db.flush()
+    _attach_receipt_items(db, item)
 
     # Create enricher instance
     enricher = NutritionEnricher()
@@ -80,7 +90,8 @@ def test_enrichable_coverage_exclusion(db):
         nutrients=None,
     )
     db.add(item_fee)
-    db.commit()
+    db.flush()
+    _attach_receipt_items(db, item_food, item_fee)
 
     coverage = get_enrichable_coverage(db)
 

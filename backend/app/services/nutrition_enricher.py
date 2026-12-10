@@ -31,6 +31,7 @@ def get_enrichable_coverage(db) -> float:
             func.count(func.distinct(case((has_nutrients, Item.id)))).label("covered_items"),
         )
         .outerjoin(Category, Item.category_id == Category.id)
+        .filter(Item.receipt_items.any())
         .filter(or_(Category.id.is_(None), not_(Category.name.in_(EXCLUDED_CATEGORIES))))
     )
 
@@ -57,7 +58,7 @@ def get_uncovered_items(db, limit: int = 50):
     query = (
         db.query(Item)
         .outerjoin(Category, Item.category_id == Category.id)
-        .outerjoin(spend_subq, Item.id == spend_subq.c.item_id)
+        .join(spend_subq, Item.id == spend_subq.c.item_id)
         .filter(not_(has_nutrients))
         .filter(or_(Category.id.is_(None), not_(Category.name.in_(EXCLUDED_CATEGORIES))))
         .order_by(spend_subq.c.total_spend.desc().nulls_last())

@@ -171,6 +171,7 @@ class TestInsightsPageFoundationFood:
 class TestEnrichmentRespectsOverride:
     def test_propagation_skips_pinned_items(self, db):
         """Auto-enrichment of one item must not clobber another item's manual pin."""
+        from app.models.receipt import Receipt, ReceiptItem
         from app.services.fdc_service import fdc_service
 
         target = _make_item(db)
@@ -181,6 +182,15 @@ class TestEnrichmentRespectsOverride:
             fdc_override=True,
         )
         db.add(pinned)
+        receipt = Receipt(status="completed", total_amount=10.0)
+        db.add(receipt)
+        db.flush()
+        db.add_all(
+            [
+                ReceiptItem(receipt_id=receipt.id, item_id=target.id, quantity=1.0, price=5.0),
+                ReceiptItem(receipt_id=receipt.id, item_id=pinned.id, quantity=1.0, price=5.0),
+            ]
+        )
         db.commit()
 
         enriched = {

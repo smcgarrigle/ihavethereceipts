@@ -256,6 +256,12 @@ class FDCService:
         if not db_item:
             return False
 
+        if not db_item.receipt_items:
+            logger.info(
+                f"Skipping FDC enrichment for orphaned 0-receipt item {item_id} ('{db_item.name}')."
+            )
+            return False
+
         # Already enriched?
         if db_item.fdc_id:
             logger.info(
@@ -287,8 +293,8 @@ class FDCService:
                     db.refresh(category)
                 category_id = category.id
 
-            # 2. Find all similar items in the database to propagate this data
-            all_items = db.query(Item).all()
+            # 2. Find all similar active items in the database to propagate this data
+            all_items = db.query(Item).filter(Item.receipt_items.any()).all()
             target_normalized = db_item.normalized_name
 
             # Identify items to update

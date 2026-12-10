@@ -24,6 +24,17 @@ def test_search_items_merge_ui_allows_one_keep_and_one_merge(client, db):
         category_id=cat.id,
     )
     db.add_all([item1, item2])
+    from app.models.receipt import Receipt, ReceiptItem
+
+    receipt = Receipt(status="completed", total_amount=10.0)
+    db.add(receipt)
+    db.flush()
+    db.add_all(
+        [
+            ReceiptItem(receipt_id=receipt.id, item_id=item1.id, quantity=1.0, price=5.0),
+            ReceiptItem(receipt_id=receipt.id, item_id=item2.id, quantity=1.0, price=5.0),
+        ]
+    )
     db.commit()
 
     resp = client.get("/api/items/search?q=russet")

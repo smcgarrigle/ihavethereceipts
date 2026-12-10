@@ -56,8 +56,9 @@ def list_items(
     if category_id:
         query = query.filter(Item.category_id == category_id)
 
-    # Filter out administrative noise
+    # Filter out administrative noise and 0-receipt orphaned items
     query = query.filter(Item.name != "CUSTOMER SERVICES Bag Refund")
+    query = query.filter(Item.receipt_items.any())
 
     items_query = query.group_by(Item.id).order_by(
         case((Item.name.ilike("%CRV%"), 1), else_=0), func.count(ReceiptItem.id).desc()
@@ -375,8 +376,10 @@ def search_items(q: str = "", db: Session = Depends(get_db)):
     if len(q) > 100:
         q = q[:100]
 
-    # Search for items matching the query
-    items = db.query(Item).filter(Item.name.ilike(f"%{q}%")).limit(20).all()
+    # Search for active items (with at least one receipt) matching the query
+    items = (
+        db.query(Item).filter(Item.receipt_items.any(), Item.name.ilike(f"%{q}%")).limit(20).all()
+    )
 
     if not items:
         return "<p class='text-gray-500 dark:text-gray-400 text-sm'>No items found</p>"

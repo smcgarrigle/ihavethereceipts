@@ -107,11 +107,11 @@ def nutrition_review_page(request: Request, db: Session = Depends(get_db)):
     from app.models.item import Item
     from app.models.nutrition_suggestion import NutritionSuggestion
 
-    # Get pending suggestions with item names
+    # Get pending suggestions with item names (active items only)
     suggestions = (
         db.query(NutritionSuggestion, Item)
         .join(Item, NutritionSuggestion.item_id == Item.id)
-        .filter(NutritionSuggestion.status == "pending")
+        .filter(NutritionSuggestion.status == "pending", Item.receipt_items.any())
         .order_by(NutritionSuggestion.match_score.desc())
         .limit(100)
         .all()
@@ -124,10 +124,16 @@ def nutrition_review_page(request: Request, db: Session = Depends(get_db)):
 
 @router.get("/nutrition-review/count")
 def nutrition_review_count(db: Session = Depends(get_db)):
-    """Return the number of pending nutrition suggestions."""
+    """Return the number of pending nutrition suggestions for active items."""
+    from app.models.item import Item
     from app.models.nutrition_suggestion import NutritionSuggestion
 
-    count = db.query(NutritionSuggestion).filter(NutritionSuggestion.status == "pending").count()
+    count = (
+        db.query(NutritionSuggestion)
+        .join(Item, NutritionSuggestion.item_id == Item.id)
+        .filter(NutritionSuggestion.status == "pending", Item.receipt_items.any())
+        .count()
+    )
     return JSONResponse({"count": count})
 
 
