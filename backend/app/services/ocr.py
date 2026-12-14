@@ -156,7 +156,7 @@ Rules:
    - Set unit_price = final_price / (quantity * weight), the price of ONE unit of unit_type (e.g. three 15OZ cans for $3.87 → 3.87 / (3 * 15) = $0.086/oz)
    - Strip the size from the name and clean it up (e.g. "RUSSET POT 5LB" → "RUSSET POTATOES")
    - Examples: "365WFM RUSSET POT 5LB" qty 1 → weight=5, unit_type="lb", is_bulk=false, unit_price=final_price/5
-9. is_bulk = true ONLY when the receipt itself prices the line by weight (a "@ $2.49/lb" line). It is false for discrete units — cans, boxes, bags with a printed size, each. When is_bulk = true, weight is the TOTAL weight bought and unit_price = final_price / weight.
+9. is_bulk = true ONLY when the receipt itself prices the line by weight (a "@ $2.49/lb" line, or bulk bins where weight appears in the quantity column). It is false for discrete units — cans, boxes, bags with a printed size, each. When is_bulk = true, set quantity = 1 (never copy the weight into quantity), put the TOTAL weight bought in weight, and set unit_price = final_price / weight.
 10. Store Assignment for Amazon/Delivery: If the receipt is from Amazon.com (e.g. Order Summary) but contains "Whole Foods", "Whole Foods Market", "Wholefoods" or a physical Whole Foods address/pickup location (e.g. "Potrero Hill", "450 RHODE ISLAND ST"), set store_name to "Whole Foods Market".
 11. CRITICAL: You MUST extract EVERY single purchased item on the receipt. Do NOT skip, consolidate, or summarize items. If there are 20 items on the receipt, your JSON array MUST contain exactly 20 items.
 12. ITEM NAMES: Do NOT include quantity/price strings like "Qty: 1 @ $3.39 each" in the item name. The item name should only be the actual product description (e.g., "Organic Garnet Sweet Potato, 1 Each"). Ensure the name is separated from the quantity line.
@@ -411,14 +411,22 @@ def _map_schema(data: dict) -> dict:
                         pass
             elif item.get("weight") and item.get("unit_type"):
                 # The model supplied a weight. Whether that makes the line
-                # weight-priced is its call (is_bulk), not something a parsed
-                # size can decide -- a 15 oz can is still sold by the can.
-                effective_price = fp if fp is not None else (bp or 0)
+                # weight-priced is its call (is_bulk), or qty == weight when
+                # bulk bins print weight in the quantity column (e.g. Rainbow
+                # Grocery). For weight-priced lines, normalize quantity=1 and
+                # is_bulk=True so the review screen opens in bulk mode instead
+                # of recording noisy one-off quantity corrections.
+                weight_priced = is_weight_priced(qty, item["weight"], bool(item.get("is_bulk")))
+                if weight_priced:
+                    item["is_bulk"] = True
+                    item["quantity"] = 1.0
+                    qty = 1.0
+                effective_price = fp if fp is not None else (item.get("base_price") or 0)
                 recomputed = weighted_unit_price(
                     effective_price,
                     qty,
                     item["weight"],
-                    is_weight_priced(qty, item["weight"], bool(item.get("is_bulk"))),
+                    weight_priced,
                 )
                 if recomputed is not None:
                     item["unit_price"] = recomputed

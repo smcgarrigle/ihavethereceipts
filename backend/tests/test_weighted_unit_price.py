@@ -98,7 +98,60 @@ class TestMapSchemaSizeExtraction:
                 ]
             }
         )
-        assert data["items"][0]["unit_price"] == 2.49
+        item = data["items"][0]
+        assert item["unit_price"] == 2.49
+        assert item["quantity"] == 1.0
+        assert item["weight"] == 2.0
+        assert item["is_bulk"] is True
+
+    def test_bulk_item_with_weight_copied_into_quantity_normalizes_to_qty_one(self):
+        """Stores like Rainbow Grocery print weight in the qty column (e.g. 0.72 lb).
+
+        When OCR copies weight into quantity (even with is_bulk omitted/False),
+        _map_schema must normalize quantity=1.0 and is_bulk=True so the review
+        screen opens in bulk mode instead of recording noisy quantity corrections.
+        """
+        data = _map_schema(
+            {
+                "items": [
+                    {
+                        "name": "SESAME STICKS SLTD",
+                        "final_price": 4.74,
+                        "quantity": 0.72,
+                        "weight": 0.72,
+                        "unit_type": "lb",
+                    }
+                ]
+            }
+        )
+        item = data["items"][0]
+        assert item["quantity"] == 1.0
+        assert item["weight"] == 0.72
+        assert item["unit_type"] == "lb"
+        assert item["is_bulk"] is True
+        assert item["unit_price"] == 6.5833
+
+    def test_bulk_item_with_unit_price_only_derives_base_price_before_qty_snap(self):
+        """If OCR only gives unit_price ($/lb) and qty=weight, base_price must use weight."""
+        data = _map_schema(
+            {
+                "items": [
+                    {
+                        "name": "NUTRITIONAL YEAST",
+                        "unit_price": 10.85,
+                        "quantity": 0.26,
+                        "weight": 0.26,
+                        "unit_type": "lb",
+                    }
+                ]
+            }
+        )
+        item = data["items"][0]
+        assert item["base_price"] == 2.82
+        assert item["quantity"] == 1.0
+        assert item["weight"] == 0.26
+        assert item["is_bulk"] is True
+        assert item["unit_price"] == 10.8462
 
     def test_name_without_size_keeps_per_item_price(self):
         data = _map_schema({"items": [{"name": "Just an item", "final_price": 6.0, "quantity": 2}]})
