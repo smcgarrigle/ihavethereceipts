@@ -4,14 +4,25 @@
 
 ## 🟡 Near-Term Backlog
 
-### 1. Barcode Scanning
+### 1. Housekeeping — How Correction Memory Works
+- [ ] **How It Learns Explainer**: Wire in, relocate, or archive the untracked `backend/static/how-it-learns.html` page documenting how the OCR correction memory loop learns from human reviews.
+
+### 2. Corrections Polish & OCR Quality
+- [ ] **Paired Cohort Evals (`--cohorts` & `--show-misses`)**: Upgrade `backend/scripts/ocr_eval.py` with drift-free paired replay (empty memory via `original_ocr_name` vs. strictly chronological `id < N` memory with zero leakage) and miss reporting to measure memory lift per store and format.
+- [ ] **Costco OCR Accuracy Gaps**: Address item-code over-helping, CRV deposit and instant-rebate line folding, and 1-character thermal-print jitter (with a corpus-calibrated fuzzy-match threshold), verified by drops in edits per 10 items.
+- [ ] **Prune Noisy Bulk Quantity Lessons**: Suppress or clean up one-off `0.xx → 1.0` bulk quantity rows in `ocr_corrections` so they stop crowding out real name/price lessons in store prompt budgets.
+
+### 3. Settings Polish
+- [ ] **Filter Store Dropdown on `/settings/corrections`**: Scope `_corrections_context()` so the Store filter only lists stores that actually have learned corrections.
+
+### 4. Barcode Scanning
 - [ ] **Barcode Scanning**: Mobile camera integration pulling product metadata from OpenFoodFacts for zero-friction scanning and packaging metadata lookup.
 
-### 2. Dynamic Trends & Dashboards
+### 5. Dynamic Trends & Dashboards
 - [ ] **Interactive Chart Controllers**: Dropdown filters by date range, store, or category. Use `hx-push-url="true"` to keep state bookmarkable.
 - [ ] **Shopping Habits Gallery**: Recurring trend charts with improved signal/noise filtering.
 
-### 3. Custom Category Lenses
+### 6. Custom Category Lenses
 Let users create personally meaningful categories (e.g. "Protein-Maxxing") that cut across canonical lines. The data model and charts already support it — the work is UX only.
 
 - [ ] **Per-category item list with checkboxes** + bulk "move to…" + "create category from selection".
@@ -19,15 +30,27 @@ Let users create personally meaningful categories (e.g. "Protein-Maxxing") that 
 - [ ] **Prerequisite**: Retire or redirect the orphaned `/categories` page left unlinked by the nav redesign.
 - [ ] **Later**: Feedback-loop taxonomy learning so new item variants land in user lenses automatically.
 
-### 4. UI/UX Refinements
+### 7. UI/UX Refinements
 - [ ] **Mobile Slide-out Drawers**: HTMX-powered slide-up drawers for Item Insights on mobile, replacing full-page navigations.
 
-### 5. Automation & Scalability
+### 8. Automation & Scalability
 - [ ] **Household Support**: Individual accounts with shared or separate grocery databases.
 - [ ] **Cross-Device Sync (Offline-First)**: PWA with IndexedDB for offline scanning; syncs back to server on reconnect.
 
-### 6. AI Agent Assistant Shopping
-- [ ] **Agentic Shopping**: Hand off the prediction list to an agent that shops online for you and builds cart based around optimal pricing and the urgency of restock *(currently prohibited / deferred by retailer TOS)*.
+---
+
+## 🔵 Longer-Term Roadmap
+
+### Community-Shared Store Receipt Profiles & Anonymized Memory
+- [ ] **Declarative Store Profiles (`store_rule.schema.json`)**: Replace fragile, hardcoded OCR heuristics with shareable JSON/YAML store profiles (e.g. `safeway_us.json`) covering header detection, line items, offset modifiers (`previous_item` / `next_item`), tax/CRV flags, and normalizations.
+- [ ] **Initial Receipt Reviews & "Earned Autopilot"**: Guide users through initial receipt reviews to prevent garbage-in-garbage-out errors, build store-specific memory, and unlock automated parsing over time.
+- [ ] **Sharing & Generation Workflow**: Add export/import buttons in the web dashboard for anonymized correction memory, prompts, and store profiles; host a community registry on GitHub where users can upload and download profiles by store name; and use LLMs to generate starter layouts for unrecognized merchants while keeping personal purchase data private.
+
+### Agentifying with FastMCP
+- [ ] **Read-Only FastMCP Server**: Expose the SQLite grocery database via a FastMCP server supporting both `stdio` and `HTTP` transports, with six analytical tools, merchant/schema resources, and prompts for receipt auditing, price-hike detection, and restocking.
+
+### AI Agent Assistant Shopping
+- [ ] **Agentic Shopping**: Hand off the prediction list to an agent that shops online for you and builds a cart based around optimal pricing and restock urgency *(currently prohibited / deferred by retailer TOS)*.
 
 ---
 
@@ -197,4 +220,4 @@ Let users create personally meaningful categories (e.g. "Protein-Maxxing") that 
 </details>
 
 ---
-*Last Updated: October 20, 2026*
+*Last Updated: December 14, 2026*
