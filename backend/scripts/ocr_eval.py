@@ -24,6 +24,8 @@ Usage:
   uv run python scripts/ocr_eval.py --receipt-ids 12 87 310
   uv run python scripts/ocr_eval.py --live --receipt-ids 12 87 310 --json out.json
   uv run python scripts/ocr_eval.py --live --corrections none --limit 5
+  uv run python scripts/ocr_eval.py --cohorts           # paired memory replay by store x format
+  uv run python scripts/ocr_eval.py --cohorts --store Costco --show-misses
 
 --limit defaults to the number of --receipt-ids when ids are given, else 15.
 
@@ -41,7 +43,9 @@ import argparse
 import json
 import os
 import sys
+from collections import Counter, defaultdict
 from collections.abc import Callable
+from pathlib import Path
 from statistics import mean
 from typing import Any
 
@@ -51,6 +55,10 @@ from rapidfuzz import fuzz
 
 PAIR_THRESHOLD = 55
 DEFAULT_LIMIT = 15
+DEFAULT_MIN_RECEIPTS = 5
+DEFAULT_COHORT_WINDOW = 10
+DEFAULT_TOP_MISSES = 15
+REPLAY_FUZZY_THRESHOLD = 90
 CORRECTION_MODES = ("global", "store", "none")
 METRICS = ("item_recall", "item_precision", "name_score", "price_acc", "total_ok")
 
@@ -155,6 +163,30 @@ def build_prompt_extra(db, receipt, corrections: str) -> str:
     )
 
 
+def resolve_upload_path(path: str | None) -> str | None:
+    """Resolve a receipt upload path, falling back to local data/uploads/<basename>.
+
+    Lets a grocery.db copied from Linux to macOS (or another checkout) run --live
+    against local uploads without rewriting absolute paths in the database.
+    """
+    if not path:
+        return None
+    if os.path.exists(path):
+        return path
+    basename = os.path.basename(path)
+    if not basename:
+        return None
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    for candidate in (
+        repo_root / "data" / "uploads" / basename,
+        Path.cwd() / "data" / "uploads" / basename,
+        Path.cwd().parent / "data" / "uploads" / basename,
+    ):
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
 def _production_extract(path: str, prompt_extra: str) -> dict:
     from app.services.ocr import process_pdf_receipt, process_receipt_image
 
@@ -203,8 +235,8 @@ def run_eval(
             continue
 
         if live:
-            path = receipt.image_path
-            if not path or not os.path.exists(path):
+            path = resolve_upload_path(receipt.image_path)
+            if not path:
                 continue
             ai_data = extract(path, build_prompt_extra(db, receipt, corrections))
             if ai_data.get("error"):
@@ -218,6 +250,450 @@ def run_eval(
             unscored.append(receipt.id)
 
     return {"rows": rows, "ocr_errors": errors, "unscored": unscored}
+
+
+def _replay_match_name(
+    raw_name: str,
+    store_id: int | None,
+    aliases_by_store: dict[int, dict[str, Any]],
+    catalog_list: list[Any],
+    store_item_ids: set[int] | None,
+    fuzzy_threshold: int,
+    db: Any,
+) -> str:
+    """Resolve what the review UI would show for ``raw_name`` using ONLY id < N memory."""
+    from app.services.item_matcher import get_best_match
+    from app.services.store_names import text_key
+
+    key = text_key(raw_name)
+    if store_id and key:
+        aliased = aliases_by_store.get(store_id, {}).get(key)
+        if aliased is not None:
+            return str(aliased.name)
+    if catalog_list:
+        matched = get_best_match(
+            raw_name,
+            db,
+            threshold=fuzzy_threshold,
+            existing_items=catalog_list,
+            store_item_ids=store_item_ids,
+        )
+        if matched is not None:
+            return str(matched.name)
+    return raw_name
+
+
+def _score_replay_pass(
+    ai_items: list[dict],
+    truth: list[tuple[str, float, float]],
+    *,
+    repeat_keys: set[str],
+    record_misses: bool = False,
+    receipt_id: int = 0,
+) -> dict[str, Any]:
+    """Score one pass (raw empty-memory OR chronological replay) on a single receipt."""
+    from app.services.store_names import text_key
+
+    pairs, unmatched_ai, missed_truth = pair_items(ai_items, truth)
+    n_truth = len(truth)
+    exact_name_hits = 0
+    price_hits = 0
+    edits = 0
+    repeat_truth = sum(1 for t in truth if text_key(t[0]) in repeat_keys)
+    repeat_exact_hits = 0
+    misses: list[dict[str, Any]] = []
+
+    for ai, t in pairs:
+        pred_name = ai_name(ai)
+        truth_name, truth_price, _qty = t
+        name_ok = text_key(pred_name) == text_key(truth_name)
+        ai_price = ai.get("final_price")
+        price_ok = ai_price is not None and abs(float(ai_price) - truth_price) < 0.01
+        if name_ok:
+            exact_name_hits += 1
+            if text_key(truth_name) in repeat_keys:
+                repeat_exact_hits += 1
+        if price_ok:
+            price_hits += 1
+        if not (name_ok and price_ok):
+            edits += 1
+        if record_misses:
+            raw_orig = str(ai.get("_raw_name") or pred_name)
+            if not name_ok:
+                misses.append(
+                    {
+                        "kind": "name",
+                        "raw": raw_orig,
+                        "resolved": pred_name,
+                        "truth": truth_name,
+                        "receipt_id": receipt_id,
+                    }
+                )
+            elif not price_ok:
+                misses.append(
+                    {
+                        "kind": "price",
+                        "raw": raw_orig,
+                        "resolved": f"{float(ai_price):.2f}" if ai_price is not None else "None",
+                        "truth": f"{truth_price:.2f} ({truth_name})",
+                        "receipt_id": receipt_id,
+                    }
+                )
+
+    edits += len(missed_truth) + len(unmatched_ai)
+    if record_misses:
+        for t in missed_truth:
+            misses.append(
+                {
+                    "kind": "missed",
+                    "raw": "",
+                    "resolved": "",
+                    "truth": t[0],
+                    "receipt_id": receipt_id,
+                }
+            )
+        for ai in unmatched_ai:
+            raw_orig = str(ai.get("_raw_name") or ai_name(ai))
+            misses.append(
+                {
+                    "kind": "extra",
+                    "raw": raw_orig,
+                    "resolved": ai_name(ai),
+                    "truth": "",
+                    "receipt_id": receipt_id,
+                }
+            )
+
+    return {
+        "n_truth": n_truth,
+        "n_paired": len(pairs),
+        "exact_name_hits": exact_name_hits,
+        "exact_name_rate": exact_name_hits / n_truth if n_truth else 0.0,
+        "price_hits": price_hits,
+        "price_acc": price_hits / len(pairs) if pairs else 0.0,
+        "edits": edits,
+        "edits_per_10": (edits / n_truth) * 10.0 if n_truth else 0.0,
+        "repeat_truth": repeat_truth,
+        "repeat_exact_hits": repeat_exact_hits,
+        "misses": misses,
+    }
+
+
+def _aggregate_window(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
+    """Item-weighted aggregation over a slice of receipt replay rows."""
+    n_truth = sum(r["n_truth"] for r in rows)
+    exact = sum(r[key]["exact_name_hits"] for r in rows)
+    edits = sum(r[key]["edits"] for r in rows)
+    rep_truth = sum(r[key]["repeat_truth"] for r in rows)
+    rep_exact = sum(r[key]["repeat_exact_hits"] for r in rows)
+    return {
+        "n_receipts": len(rows),
+        "first_id": rows[0]["receipt_id"] if rows else None,
+        "last_id": rows[-1]["receipt_id"] if rows else None,
+        "n_truth": n_truth,
+        "exact_rate": exact / n_truth if n_truth else 0.0,
+        "edits_per_10": (edits / n_truth) * 10.0 if n_truth else 0.0,
+        "repeat_truth": rep_truth,
+        "repeat_exact_rate": rep_exact / rep_truth if rep_truth else None,
+    }
+
+
+def _summarize_misses(misses: list[dict[str, Any]], top_n: int) -> list[dict[str, Any]]:
+    """Group recurring misses by (kind, raw, resolved, truth) sorted by frequency."""
+    counts: Counter[tuple[str, str, str, str]] = Counter()
+    rids: dict[tuple[str, str, str, str], list[int]] = defaultdict(list)
+    for m in misses:
+        sig = (m["kind"], m["raw"], m["resolved"], m["truth"])
+        counts[sig] += 1
+        if m["receipt_id"] not in rids[sig]:
+            rids[sig].append(m["receipt_id"])
+    top: list[dict[str, Any]] = []
+    for (kind, raw, resolved, truth), count in counts.most_common(top_n):
+        top.append(
+            {
+                "count": count,
+                "kind": kind,
+                "raw": raw,
+                "resolved": resolved,
+                "truth": truth,
+                "receipt_ids": rids[(kind, raw, resolved, truth)][:5],
+            }
+        )
+    return top
+
+
+def run_cohort_replay(
+    db,
+    *,
+    store_filter: str | None = None,
+    min_receipts: int = DEFAULT_MIN_RECEIPTS,
+    window: int = DEFAULT_COHORT_WINDOW,
+    fuzzy_threshold: int = REPLAY_FUZZY_THRESHOLD,
+    top_misses: int = DEFAULT_TOP_MISSES,
+) -> dict[str, Any]:
+    """Chronological paired replay of stored receipts (strictly id < N memory).
+
+    Scores every receipt twice on the exact same stored model read
+    (``original_ocr_name`` when auto-merge overwrote ``name``):
+      1. Empty memory (raw model output, no aliases, no catalog fuzzy match)
+      2. Chronological memory (strictly ``id < N`` aliases + catalog)
+
+    The live ``store_item_aliases`` and ``items`` tables are NEVER read for
+    matching, guaranteeing zero future leakage.
+    """
+    from sqlalchemy.orm import joinedload
+
+    from app.models import Item, Receipt, ReceiptItem
+    from app.services.correction_service import input_type_of
+    from app.services.item_matcher import normalize_item_name
+    from app.services.store_names import text_key
+
+    receipts = (
+        db.query(Receipt)
+        .options(
+            joinedload(Receipt.store),
+            joinedload(Receipt.items).joinedload(ReceiptItem.item),
+        )
+        .filter(
+            Receipt.status == "completed",
+            Receipt.ocr_data.is_not(None),
+        )
+        .order_by(Receipt.id.asc())
+        .all()
+    )
+
+    # Strictly chronological in-memory state — updated ONLY AFTER scoring receipt N.
+    aliases_by_store: dict[int, dict[str, Item]] = defaultdict(dict)
+    catalog_by_id: dict[int, Item] = {}
+    store_item_ids: dict[int, set[int]] = defaultdict(set)
+    store_item_keys: dict[int, set[str]] = defaultdict(set)
+
+    all_rows: list[dict[str, Any]] = []
+    cohort_rows: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+
+    for receipt in receipts:
+        try:
+            ai_data = json.loads(receipt.ocr_data)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if not isinstance(ai_data, dict):
+            continue
+        if ai_data.get("produce_mode") or (receipt.notes == "DEMO_DATA"):
+            continue
+
+        ai_items = ai_data.get("items") or []
+        saved_items = [ri for ri in receipt.items if ri.item is not None]
+        if not ai_items or not saved_items:
+            continue
+
+        store_id = receipt.store_id
+        store_name = receipt.store.name if receipt.store else "Unknown"
+        fmt = input_type_of(receipt.image_path)
+        truth = [
+            (ri.item.name, round(ri.price * ri.quantity, 2), ri.quantity) for ri in saved_items
+        ]
+        repeat_keys = set(store_item_keys.get(store_id, set())) if store_id else set()
+
+        # --- Pass 1: Empty memory (strictly raw model output) ---
+        raw_pass_items = [
+            {
+                "name": ai_name(ai),
+                "final_price": ai.get("final_price"),
+                "quantity": ai.get("quantity"),
+            }
+            for ai in ai_items
+        ]
+        raw_metrics = _score_replay_pass(raw_pass_items, truth, repeat_keys=repeat_keys)
+
+        # --- Pass 2: Chronological memory (strictly id < N) ---
+        catalog_list = list(catalog_by_id.values())
+        store_ids_so_far = store_item_ids.get(store_id) if store_id else None
+        replay_pass_items = []
+        for ai in ai_items:
+            raw_name = ai_name(ai)
+            resolved_name = (
+                _replay_match_name(
+                    raw_name,
+                    store_id,
+                    aliases_by_store,
+                    catalog_list,
+                    store_ids_so_far,
+                    fuzzy_threshold,
+                    db,
+                )
+                if raw_name
+                else ""
+            )
+            replay_pass_items.append(
+                {
+                    "name": resolved_name,
+                    "_raw_name": raw_name,
+                    "final_price": ai.get("final_price"),
+                    "quantity": ai.get("quantity"),
+                }
+            )
+        replay_metrics = _score_replay_pass(
+            replay_pass_items,
+            truth,
+            repeat_keys=repeat_keys,
+            record_misses=True,
+            receipt_id=receipt.id,
+        )
+
+        row = {
+            "receipt_id": receipt.id,
+            "store": store_name,
+            "input_type": fmt,
+            "n_truth": len(truth),
+            "n_ai": len(ai_items),
+            "raw": raw_metrics,
+            "replay": replay_metrics,
+        }
+        all_rows.append(row)
+        cohort_rows[(store_name, fmt)].append(row)
+
+        # --- Commit receipt N into chronological memory AFTER scoring ---
+        for ri in saved_items:
+            item_obj = ri.item
+            if item_obj.id not in catalog_by_id:
+                catalog_by_id[item_obj.id] = Item(
+                    id=item_obj.id,
+                    name=item_obj.name,
+                    normalized_name=normalize_item_name(item_obj.name),
+                )
+            else:
+                catalog_by_id[item_obj.id].name = item_obj.name
+                catalog_by_id[item_obj.id].normalized_name = normalize_item_name(item_obj.name)
+            if store_id:
+                store_item_ids[store_id].add(item_obj.id)
+                store_item_keys[store_id].add(text_key(item_obj.name))
+
+        if store_id:
+            # Mirror store_names.remember_receipt: latest paired save wins.
+            saved_truth_with_id = [
+                (ri.item.name, round(ri.price * ri.quantity, 2), ri.item.id) for ri in saved_items
+            ]
+            raw_pairs, _, _ = pair_items(raw_pass_items, saved_truth_with_id)
+            for ai_line, (_tname, _tprice, saved_item_id) in raw_pairs:
+                key = text_key(ai_name(ai_line))
+                if key and saved_item_id in catalog_by_id:
+                    aliases_by_store[store_id][key] = catalog_by_id[saved_item_id]
+
+    # Build cohort summaries
+    cohorts: list[dict[str, Any]] = []
+    store_needle = store_filter.lower().strip() if store_filter else None
+    for (store_name, fmt), crows in sorted(
+        cohort_rows.items(), key=lambda kv: (-len(kv[1]), kv[0][0], kv[0][1])
+    ):
+        if store_needle and store_needle not in store_name.lower():
+            continue
+        if len(crows) < min_receipts:
+            continue
+
+        all_raw = _aggregate_window(crows, "raw")
+        all_replay = _aggregate_window(crows, "replay")
+        k = min(window, len(crows) // 2)
+        early = _aggregate_window(crows[:k], "replay") if k > 0 else None
+        recent = _aggregate_window(crows[-k:], "replay") if k > 0 else None
+        cohort_misses = [m for r in crows for m in r["replay"]["misses"]]
+
+        cohorts.append(
+            {
+                "store": store_name,
+                "input_type": fmt,
+                "n_receipts": len(crows),
+                "n_truth": all_replay["n_truth"],
+                "raw": all_raw,
+                "replay": all_replay,
+                "lift_exact_rate": all_replay["exact_rate"] - all_raw["exact_rate"],
+                "lift_edits_per_10": all_raw["edits_per_10"] - all_replay["edits_per_10"],
+                "window_size": k,
+                "early": early,
+                "recent": recent,
+                "top_misses": _summarize_misses(cohort_misses, top_misses),
+            }
+        )
+
+    overall_raw = _aggregate_window(all_rows, "raw")
+    overall_replay = _aggregate_window(all_rows, "replay")
+    return {
+        "n_receipts_replayed": len(all_rows),
+        "fuzzy_threshold": fuzzy_threshold,
+        "overall": {
+            "raw": overall_raw,
+            "replay": overall_replay,
+            "lift_exact_rate": overall_replay["exact_rate"] - overall_raw["exact_rate"],
+            "lift_edits_per_10": overall_raw["edits_per_10"] - overall_replay["edits_per_10"],
+        },
+        "cohorts": cohorts,
+    }
+
+
+def print_cohort_report(report: dict[str, Any], *, show_misses: bool = False) -> None:
+    overall = report["overall"]
+    n_total = report["n_receipts_replayed"]
+    print(
+        f"\nPaired Chronological Replay (id < N, threshold={report['fuzzy_threshold']}) "
+        f"— {n_total} receipts\n"
+    )
+    print(
+        f"OVERALL ({overall['replay']['n_truth']} items): "
+        f"Empty memory {overall['raw']['exact_rate']:.1%} exact / "
+        f"{overall['raw']['edits_per_10']:.2f} edits/10  ->  "
+        f"With memory {overall['replay']['exact_rate']:.1%} exact / "
+        f"{overall['replay']['edits_per_10']:.2f} edits/10  "
+        f"(lift: {overall['lift_exact_rate']:+.1%} exact, "
+        f"{-overall['lift_edits_per_10']:+.2f} edits/10)\n"
+    )
+
+    cohorts = report["cohorts"]
+    if not cohorts:
+        print("No cohorts matched the filter / --min-receipts threshold.")
+        return
+
+    hdr = (
+        f"{'Cohort (Store · Format)':<30} {'N':>4} {'Items':>5} | "
+        f"{'Empty':>13} {'Memory':>13} {'Lift':>14} | "
+        f"{'Early -> Recent (edits/10)':<28}"
+    )
+    print(hdr)
+    print("-" * len(hdr))
+    for c in cohorts:
+        label = f"{c['store']} · {c['input_type']}"
+        raw_s = f"{c['raw']['exact_rate']:>5.1%} {c['raw']['edits_per_10']:>5.1f}e"
+        rep_s = f"{c['replay']['exact_rate']:>5.1%} {c['replay']['edits_per_10']:>5.1f}e"
+        lift_s = f"{c['lift_exact_rate']:>+5.1%} {-c['lift_edits_per_10']:>+5.1f}e"
+        if c["early"] and c["recent"]:
+            trend_s = (
+                f"{c['early']['edits_per_10']:.1f} -> {c['recent']['edits_per_10']:.1f} "
+                f"({c['recent']['exact_rate']:.0%} ex, k={c['window_size']})"
+            )
+        else:
+            trend_s = "n/a"
+        print(
+            f"{label[:30]:<30} {c['n_receipts']:>4} {c['n_truth']:>5} | "
+            f"{raw_s:>13} {rep_s:>13} {lift_s:>14} | {trend_s:<28}"
+        )
+
+    if show_misses:
+        print("\nTop recurring misses per cohort (after chronological memory):")
+        for c in cohorts:
+            if not c["top_misses"]:
+                continue
+            print(f"\n  [{c['store']} · {c['input_type']}]")
+            for m in c["top_misses"]:
+                rids = ",".join(f"#{i}" for i in m["receipt_ids"])
+                if m["kind"] == "name":
+                    detail = (
+                        f"raw={m['raw']!r} -> resolved={m['resolved']!r} (truth={m['truth']!r})"
+                    )
+                elif m["kind"] == "price":
+                    detail = f"price {m['resolved']} != {m['truth']}"
+                elif m["kind"] == "missed":
+                    detail = f"missed truth={m['truth']!r}"
+                else:
+                    detail = f"extra ai={m['raw']!r}"
+                print(f"    {m['count']:>3}x [{m['kind']:<6}] {detail}  ({rids})")
 
 
 def summarize(rows: list[dict]) -> dict[str, float]:
@@ -281,6 +757,39 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--json", dest="json_path", default=None, help="Also write results to this file"
     )
+    parser.add_argument(
+        "--cohorts",
+        action="store_true",
+        help="Run drift-free chronological paired replay grouped by store x format",
+    )
+    parser.add_argument(
+        "--show-misses",
+        action="store_true",
+        help="With --cohorts, print the top recurring misses per cohort",
+    )
+    parser.add_argument(
+        "--store",
+        default=None,
+        help="With --cohorts, filter reported cohorts to stores matching this substring",
+    )
+    parser.add_argument(
+        "--min-receipts",
+        type=int,
+        default=DEFAULT_MIN_RECEIPTS,
+        help="Minimum receipts required for a cohort to be shown (default: 5)",
+    )
+    parser.add_argument(
+        "--window",
+        type=int,
+        default=DEFAULT_COHORT_WINDOW,
+        help="Early vs. recent window size per cohort (default: 10)",
+    )
+    parser.add_argument(
+        "--top-misses",
+        type=int,
+        default=DEFAULT_TOP_MISSES,
+        help="Number of recurring misses to display per cohort with --show-misses",
+    )
     return parser.parse_args(argv)
 
 
@@ -293,6 +802,26 @@ def main(argv: list[str] | None = None) -> None:
     from app.database import SessionLocal
 
     args = parse_args(argv)
+
+    if args.cohorts:
+        db = SessionLocal()
+        try:
+            report = run_cohort_replay(
+                db,
+                store_filter=args.store,
+                min_receipts=args.min_receipts,
+                window=args.window,
+                top_misses=args.top_misses,
+            )
+        finally:
+            db.close()
+        print_cohort_report(report, show_misses=args.show_misses)
+        if args.json_path:
+            with open(args.json_path, "w", encoding="utf-8") as fh:
+                json.dump(report, fh, indent=2)
+            print(f"\nWrote {args.json_path}")
+        return
+
     limit = resolve_limit(args.limit, args.receipt_ids)
 
     db = SessionLocal()
