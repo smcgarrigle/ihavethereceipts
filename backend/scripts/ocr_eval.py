@@ -252,6 +252,56 @@ def run_eval(
     return {"rows": rows, "ocr_errors": errors, "unscored": unscored}
 
 
+def _is_crv_label(text: str | None) -> bool:
+    upper = (text or "").upper()
+    return "CRV" in upper or "CA REDEMP" in upper or "REDEMPTION VALUE" in upper
+
+
+def _expand_crv_fees(ai_items: list[dict]) -> list[dict]:
+    """Mirror receipt_review.js: split embedded CRV fees out into standalone CRV lines.
+
+    On load, ``receipt_review.js`` moves each CRV fee out of ``item.fees`` into
+    its own CRV row and subtracts the fee from ``item.final_price``. Without this
+    step, replay penalizes Costco with fake missed-CRV and price-mismatch edits
+    that the review UI already resolves automatically.
+    """
+    expanded: list[dict] = []
+    crv_rows: list[dict] = []
+    for ai in ai_items:
+        item = dict(ai)
+        fees = item.get("fees") or []
+        fp = item.get("final_price")
+        if fp is None:
+            fp = item.get("base_price")
+        fp_num = float(fp) if fp is not None else None
+        kept_fees = []
+        for fee in fees:
+            if not isinstance(fee, dict):
+                kept_fees.append(fee)
+                continue
+            fee_type = str(fee.get("type") or "").lower()
+            fee_desc = str(fee.get("description") or "")
+            if fee_type == "crv" or _is_crv_label(fee_desc):
+                amt = float(fee.get("amount") or 0.0)
+                if amt > 0:
+                    crv_rows.append(
+                        {
+                            "name": fee_desc or "CRV",
+                            "final_price": round(amt, 2),
+                            "quantity": 1,
+                        }
+                    )
+                    if fp_num is not None:
+                        fp_num = round(fp_num - amt, 2)
+            else:
+                kept_fees.append(fee)
+        if fp_num is not None:
+            item["final_price"] = fp_num
+        item["fees"] = kept_fees
+        expanded.append(item)
+    return expanded + crv_rows
+
+
 def _replay_match_name(
     raw_name: str,
     store_id: int | None,
@@ -263,13 +313,17 @@ def _replay_match_name(
 ) -> str:
     """Resolve what the review UI would show for ``raw_name`` using ONLY id < N memory."""
     from app.services.item_matcher import get_best_match
-    from app.services.store_names import text_key
+    from app.services.store_names import find_jitter_match, text_key
 
     key = text_key(raw_name)
     if store_id and key:
-        aliased = aliases_by_store.get(store_id, {}).get(key)
+        store_aliases = aliases_by_store.get(store_id, {})
+        aliased = store_aliases.get(key)
         if aliased is not None:
             return str(aliased.name)
+        jitter = find_jitter_match(key, store_aliases)
+        if jitter is not None:
+            return str(jitter.name)
     if catalog_list:
         matched = get_best_match(
             raw_name,
@@ -481,7 +535,7 @@ def run_cohort_replay(
         if ai_data.get("produce_mode") or (receipt.notes == "DEMO_DATA"):
             continue
 
-        ai_items = ai_data.get("items") or []
+        ai_items = _expand_crv_fees(ai_data.get("items") or [])
         saved_items = [ri for ri in receipt.items if ri.item is not None]
         if not ai_items or not saved_items:
             continue
@@ -569,15 +623,26 @@ def run_cohort_replay(
                 store_item_keys[store_id].add(text_key(item_obj.name))
 
         if store_id:
-            # Mirror store_names.remember_receipt: latest paired save wins.
-            saved_truth_with_id = [
-                (ri.item.name, round(ri.price * ri.quantity, 2), ri.item.id) for ri in saved_items
+            # Mirror store_names.remember_receipt: use correction_service.pair_receipt_lines
+            # (which pairs by price as well as name) so heavily abbreviated store lines
+            # like Costco's "ATH NA VTY" are aliased just like in production.
+            from types import SimpleNamespace
+
+            from app.services.correction_service import pair_receipt_lines
+
+            saved_ns = [
+                SimpleNamespace(
+                    item_id=ri.item.id,
+                    name=ri.item.name,
+                    final_price=round(ri.price * ri.quantity, 2),
+                )
+                for ri in saved_items
             ]
-            raw_pairs, _, _ = pair_items(raw_pass_items, saved_truth_with_id)
-            for ai_line, (_tname, _tprice, saved_item_id) in raw_pairs:
+            raw_pairs, _, _ = pair_receipt_lines(raw_pass_items, saved_ns)
+            for ai_line, saved_line in raw_pairs:
                 key = text_key(ai_name(ai_line))
-                if key and saved_item_id in catalog_by_id:
-                    aliases_by_store[store_id][key] = catalog_by_id[saved_item_id]
+                if key and saved_line.item_id in catalog_by_id:
+                    aliases_by_store[store_id][key] = catalog_by_id[saved_line.item_id]
 
     # Build cohort summaries
     cohorts: list[dict[str, Any]] = []

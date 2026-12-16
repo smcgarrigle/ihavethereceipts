@@ -150,3 +150,34 @@ def test_crv_found_by_ocr_is_still_split_out_of_the_item():
     assert out["item"]["final_price"] == "9.99"
     assert out["crv"] == [{"name": "CRV", "final_price": "0.30"}]
     assert out["saved_total"] == "10.29"
+
+
+@pytest.mark.parametrize("label", ["CA REDEMP VA", "CA Redemption Value"])
+def test_costco_redemption_value_standalone_line_moves_to_crv_section(label):
+    """Costco prints 'CA REDEMP VA' / 'CA Redemption Value' without the substring 'CRV'."""
+    ocr = {
+        "store_name": "Costco",
+        "items": [
+            {
+                "name": "Kirkland Sparkling Water",
+                "base_price": 11.99,
+                "final_price": 11.99,
+                "quantity": 1,
+                "discounts": [],
+                "fees": [],
+                "category": "Beverages",
+            },
+            {
+                "name": label,
+                "base_price": 1.75,
+                "final_price": 1.75,
+                "quantity": 1,
+                "discounts": [],
+                "fees": [],
+                "category": "Other",
+            },
+        ],
+    }
+    out = _run(ocr, [])
+    assert out["crv"] == [{"name": label, "final_price": "1.75"}]
+    assert out["saved_total"] == "13.74"

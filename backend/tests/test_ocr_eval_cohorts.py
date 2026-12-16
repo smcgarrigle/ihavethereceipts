@@ -199,12 +199,12 @@ def test_show_misses_aggregates_recurring_misses(harness, db):
     db.add(croissant)
     db.commit()
 
-    # Two receipts with different OCR spellings (1-char jitter) so alias doesn't hit.
+    # Two distinct unaliased OCR spellings (>1 edit apart) so both remain misses.
     r1 = _seed_receipt(
         db,
         store=store,
         image_path="/tmp/c1.jpg",
-        ai_items=[{"name": "BUTER CROISS", "final_price": 5.99, "quantity": 1}],
+        ai_items=[{"name": "BTR CRS", "final_price": 5.99, "quantity": 1}],
         saved_items=[(croissant, 5.99, 1.0)],
         total=5.99,
     )
@@ -212,7 +212,7 @@ def test_show_misses_aggregates_recurring_misses(harness, db):
         db,
         store=store,
         image_path="/tmp/c2.jpg",
-        ai_items=[{"name": "BUTER CROIS", "final_price": 5.99, "quantity": 1}],
+        ai_items=[{"name": "BUTTER CRSNT", "final_price": 5.99, "quantity": 1}],
         saved_items=[(croissant, 5.99, 1.0)],
         total=5.99,
     )
@@ -223,6 +223,60 @@ def test_show_misses_aggregates_recurring_misses(harness, db):
     assert all(m["kind"] == "name" and m["truth"] == "Butter Croissants" for m in misses)
     seen_rids = {rid for m in misses for rid in m["receipt_ids"]}
     assert seen_rids == {r1.id, r2.id}
+
+
+def test_replay_resolves_one_char_jitter_and_expands_crv_fees(harness, db):
+    """Replay mirrors receipt_review.js CRV splitting and 1-char store-alias jitter."""
+    store = Store(name="Costco")
+    db.add(store)
+    db.flush()
+    water = Item(
+        name="Kirkland Sparkling Water 35ct",
+        normalized_name="kirkland sparkling water 35ct",
+    )
+    crv = Item(name="CRV", normalized_name="crv")
+    db.add_all([water, crv])
+    db.commit()
+
+    # Receipt 1: OCR folds $1.75 CRV into final_price ($13.74 = $11.99 + $1.75).
+    _seed_receipt(
+        db,
+        store=store,
+        image_path="/tmp/costco_crv_1.jpg",
+        ai_items=[
+            {
+                "name": "KS SPRKLNG WTR",
+                "final_price": 13.74,
+                "quantity": 1,
+                "fees": [{"amount": 1.75, "type": "crv", "description": "CRV"}],
+            }
+        ],
+        saved_items=[(water, 11.99, 1.0), (crv, 1.75, 1.0)],
+        total=13.74,
+    )
+    # Receipt 2: 1-char thermal typo ("KS SPRKLNG WTA") + embedded CRV fee.
+    _seed_receipt(
+        db,
+        store=store,
+        image_path="/tmp/costco_crv_2.jpg",
+        ai_items=[
+            {
+                "name": "KS SPRKLNG WTA",
+                "final_price": 13.74,
+                "quantity": 1,
+                "fees": [{"amount": 1.75, "type": "crv", "description": "CRV"}],
+            }
+        ],
+        saved_items=[(water, 11.99, 1.0), (crv, 1.75, 1.0)],
+        total=13.74,
+    )
+
+    report = harness.run_cohort_replay(db, min_receipts=1, window=1)
+    cohort = report["cohorts"][0]
+    # Receipt 2 (recent window k=1): 1-char jitter resolves water AND CRV splits
+    # cleanly -> 100% exact match, 0 edits/10!
+    assert cohort["recent"]["exact_rate"] == pytest.approx(1.0)
+    assert cohort["recent"]["edits_per_10"] == pytest.approx(0.0)
 
 
 def test_resolve_upload_path_falls_back_to_local_uploads(harness, tmp_path, monkeypatch):
