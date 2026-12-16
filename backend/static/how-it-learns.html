@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How one correction fixes the next receipt — The Receipts</title>
+<meta name="description" content="A receipt is scanned and corrected once. See how that correction is remembered, how it fixes the next receipt, and how the effect adds up over hundreds of receipts.">
+<link rel="icon" href="favicon.svg">
+<style>
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(fonts/inter-latin-1.woff2) format('woff2');
+}
+:root {
+  --bg: #111827; --card: #1f2937; --inset: #17202e; --line: #374151;
+  --ink: #f9fafb; --muted: #a3acb9; --mem: #3987e5; --mem-soft: rgba(57,135,229,.16);
+  --base: #d95926; --warn: #fab219; --warn-soft: rgba(250,178,25,.14);
+  --paper: #f4f0e6; --paper-ink: #1f2430; --paper-hit: #cfe1f9;
+  --shadow: 0 10px 30px rgba(0,0,0,.35);
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f9fafb; --card: #ffffff; --inset: #f3f4f6; --line: #e5e7eb;
+    --ink: #111827; --muted: #4b5563; --mem: #2a78d6; --mem-soft: rgba(42,120,214,.12);
+    --base: #eb6834; --warn: #b45309; --warn-soft: rgba(180,83,9,.10);
+    --paper: #fffdf6; --paper-hit: #d6e6fb;
+    --shadow: 0 8px 24px rgba(17,24,39,.10);
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.55 Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+a { color: inherit; }
+header.top { padding: 22px 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 14px; }
+header.top .brand { font-weight: 700; text-decoration: none; }
+header.top a.demo { color: var(--muted); }
+.hero { padding: 36px 0 28px; max-width: 760px; }
+h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.1; letter-spacing: -.02em; margin: 0 0 16px; text-wrap: balance; }
+.lead { font-size: 18px; color: var(--muted); margin: 0; }
+h2 { font-size: clamp(22px, 3.4vw, 30px); line-height: 1.2; letter-spacing: -.01em; margin: 0 0 8px; text-wrap: balance; }
+.kicker { font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+section { padding: 36px 0; }
+.sub { color: var(--muted); margin: 0 0 22px; max-width: 720px; }
+
+/* ---------- the stage ---------- */
+.stage { background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.tabs { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--line); }
+.tab {
+  appearance: none; border: 0; background: none; color: var(--muted); font: inherit; text-align: left;
+  padding: 14px 18px 12px; cursor: pointer; border-right: 1px solid var(--line); min-width: 0;
+}
+.tab:last-child { border-right: 0; }
+.tab[aria-selected="true"] { color: var(--ink); background: var(--inset); }
+.tab b { display: block; font-size: 15px; }
+.tab small { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meter { display: flex; gap: 3px; margin-top: 8px; height: 6px; }
+.meter i { flex: 1; border-radius: 3px; background: var(--line); transition: background .4s; }
+.meter i.on { background: var(--mem); }
+.tab .score { font-size: 12px; margin-top: 5px; min-height: 18px; }
+
+.panels { display: grid; grid-template-columns: 250px minmax(0, 1.15fr) minmax(0, 1fr); gap: 22px; padding: 22px; align-items: start; }
+.panel h3 { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
+
+.paper {
+  position: relative; background: var(--paper); color: var(--paper-ink); box-shadow: var(--shadow);
+  font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  padding: 16px 14px 14px; margin-bottom: 10px;
+}
+.paper::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 8px;
+  background: conic-gradient(from 135deg at 50% 0, var(--paper) 90deg, transparent 0) 0 0 / 12px 8px repeat-x;
+}
+.paper .store { text-align: center; font-weight: 700; letter-spacing: .12em; }
+.paper .date { text-align: center; opacity: .7; margin-bottom: 8px; }
+.paper .rule { border-top: 1px dashed currentColor; opacity: .45; margin: 8px 0; }
+.pl { display: flex; justify-content: space-between; gap: 8px; padding: 1px 4px; margin: 0 -4px; border-radius: 3px; transition: background .5s; }
+.pl.hit { background: var(--paper-hit); }
+.pl.sub2 { opacity: .75; padding-left: 16px; }
+.pl.tot { font-weight: 700; }
+
+table.review { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+table.review th { font-size: 12px; font-weight: 600; color: var(--muted); text-align: left; padding: 0 8px 8px 0; border-bottom: 1px solid var(--line); }
+table.review td { padding: 10px 8px 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.review th.n, table.review td.n { text-align: right; padding-right: 0; padding-left: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.was { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1.5px; margin-right: 6px; }
+.now { font-weight: 600; box-shadow: inset 0 -2px 0 var(--mem); }
+.raw { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.tag { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 2px 8px 2px 6px; border-radius: 999px; background: var(--mem-soft); color: var(--ink); white-space: nowrap; }
+.tag svg { width: 12px; height: 12px; flex: none; color: var(--mem); }
+.tag.new { background: var(--warn-soft); }
+.tag.new svg { color: var(--warn); }
+
+.mem { background: var(--inset); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+.mem h4 { margin: 0; font-size: 14.5px; display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.mem h4 span { font-weight: 400; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.mem p { margin: 2px 0 10px; font-size: 12.5px; color: var(--muted); }
+.mem ul { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
+.mem li { padding: 5px 8px; border-left: 2px solid var(--line); margin-bottom: 4px; border-radius: 0 4px 4px 0; overflow-wrap: anywhere; transition: background .5s, border-color .5s; }
+.mem li.used { border-left-color: var(--mem); background: var(--mem-soft); }
+.mem li code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.mem .empty { color: var(--muted); font-size: 13px; padding: 4px 0; }
+.fresh { animation: pop .6s ease both; }
+@keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+.caption { border-top: 1px solid var(--line); padding: 18px 22px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px; align-items: center; }
+.caption h3 { margin: 0 0 4px; font-size: 18px; }
+.caption p { margin: 0; color: var(--muted); max-width: 720px; }
+.ctl { display: flex; align-items: center; gap: 8px; }
+.btn { appearance: none; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; border-radius: 10px; padding: 9px 14px; border: 1px solid var(--line); background: transparent; color: var(--ink); white-space: nowrap; }
+.btn.primary { background: var(--mem); border-color: var(--mem); color: #fff; }
+.btn:disabled { opacity: .4; cursor: default; }
+.btn:focus-visible, .tab:focus-visible { outline: 2px solid var(--mem); outline-offset: 2px; }
+.count { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* ---------- zoom out ---------- */
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
+.tile { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+.tile b { display: block; font-size: 30px; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.tile span { display: block; color: var(--muted); font-size: 13.5px; margin-top: 6px; }
+.charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.chart { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; position: relative; min-width: 0; }
+.chart h3 { margin: 0 0 4px; font-size: 16px; }
+.chart .note { margin: 0 0 10px; color: var(--muted); font-size: 13.5px; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; margin-bottom: 6px; }
+.legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.plot { position: relative; }
+.plot svg { display: block; width: 100%; overflow: visible; }
+.plot text { font-family: inherit; font-size: 12px; fill: var(--muted); }
+.plot text.lab { fill: var(--ink); font-weight: 600; }
+.tip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; line-height: 1.45; box-shadow: var(--shadow); opacity: 0; transition: opacity .12s; white-space: nowrap; z-index: 2; font-variant-numeric: tabular-nums; }
+.tip b { display: block; margin-bottom: 2px; }
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+details { margin-top: 10px; font-size: 13px; color: var(--muted); }
+details summary { cursor: pointer; }
+details table { border-collapse: collapse; margin-top: 8px; width: 100%; font-variant-numeric: tabular-nums; }
+details th, details td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+details th:first-child, details td:first-child { text-align: left; padding-left: 0; }
+.method { margin-top: 18px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; color: var(--muted); font-size: 14px; }
+.method b { color: var(--ink); }
+footer { padding: 28px 0 48px; color: var(--muted); font-size: 14px; }
+
+@media (max-width: 920px) {
+  .panels { grid-template-columns: minmax(0, 1fr); }
+  .paper { max-width: 290px; }
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .charts { grid-template-columns: minmax(0, 1fr); }
+  .caption { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .tab { padding: 12px 10px 10px; }
+  .tab small { display: none; }
+  .panels, .caption { padding: 16px; }
+  .tile b { font-size: 24px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fresh { animation: none; }
+  * { transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="../">The Receipts</a>
+    <a class="demo" href="../">Open the demo →</a>
+  </header>
+
+  <div class="hero">
+    <h1>Fix a receipt once. The next one arrives already fixed.</h1>
+    <p class="lead">Store receipts are written in abbreviations, and a scanner reads them literally. Every correction made in review is kept, per store, and used on the receipts that follow. Step through three trips to the same store to see it happen.</p>
+  </div>
+
+  <section style="padding-top:8px" aria-labelledby="walk-h">
+    <p class="kicker">Three trips, one store</p>
+    <h2 id="walk-h">What one review teaches</h2>
+    <p class="sub">An illustrative example with made-up items. The memory entries are written the way the app really writes them.</p>
+
+    <div class="stage">
+      <div class="tabs" role="tablist" aria-label="Receipts" id="tabs"></div>
+      <div class="panels">
+        <div class="panel">
+          <h3>The receipt</h3>
+          <div id="paper"></div>
+        </div>
+        <div class="panel">
+          <h3>What the review screen shows</h3>
+          <div id="review"></div>
+        </div>
+        <div class="panel">
+          <h3>What the app remembers</h3>
+          <div id="memory"></div>
+        </div>
+      </div>
+      <div class="caption">
+        <div aria-live="polite">
+          <h3 id="cap-h"></h3>
+          <p id="cap-p"></p>
+        </div>
+        <div class="ctl">
+          <span class="count" id="count"></span>
+          <button class="btn" id="prev" type="button">Back</button>
+          <button class="btn primary" id="next" type="button">Next</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="zoom-h">
+    <p class="kicker">Zoom out</p>
+    <h2 id="zoom-h">457 receipts later</h2>
+    <p class="sub">The same thing measured on a real household's receipts: 457 reviewed receipts from 41 stores (4,373 items), replayed twice in the order they were uploaded — once with a blank memory, and once using only what earlier receipts had taught.</p>
+
+    <div class="tiles">
+      <div class="tile"><b>2,205</b><span>store names learned, one review at a time</span></div>
+      <div class="tile"><b>79.7%</b><span>of items arrive already named right (up from 50.8% with blank memory)</span></div>
+      <div class="tile"><b>3.0</b><span>edits needed per 10 items (down from 5.8 — nearly half the work eliminated)</span></div>
+      <div class="tile"><b>86.5%</b><span>named right after 41+ visits to the same store (vs. 49.6% without memory)</span></div>
+    </div>
+
+    <div class="charts">
+      <div class="chart">
+        <h3>The memory keeps growing</h3>
+        <p class="note">Store names known, by number of receipts reviewed.</p>
+        <div class="plot" id="chart-a"></div>
+        <details><summary>Show as a table</summary><div id="table-a"></div></details>
+      </div>
+      <div class="chart">
+        <h3>The more trips to a store, the bigger the head start</h3>
+        <p class="note">Lines whose name was already right before review, by how many times the store had been visited.</p>
+        <div class="legend">
+          <span><i style="background:var(--mem)"></i>With store names</span>
+          <span><i style="background:var(--base)"></i>Without</span>
+        </div>
+        <div class="plot" id="chart-b"></div>
+        <details><summary>Show as a table</summary><div id="table-b"></div></details>
+      </div>
+    </div>
+
+    <div class="method">
+      <b>Reading these numbers.</b> Every receipt is scored twice on the exact same scan — once with a blank memory and once with only earlier receipts — so newer AI models cannot artificially inflate the score, and a receipt can never peek at its own saved answers. On a first visit there is nothing to remember, so both lines start together around 69%. By the 41st visit and later, 65% of printed lines are ones the store has printed before, and names arrive right on 87% of lines instead of 50%. It never reaches 100%: first-time purchases always need a first look. These figures measure store memory and matching (including forgiving a single-letter thermal typo while keeping numbers like 1 lb vs 2 lb strict); lessons sent in the prompt are extra hints to the model and are not part of this measurement.
+    </div>
+  </section>
+
+  <footer>
+    The Receipts is a self-hosted grocery tracker. <a href="../">Explore the demo</a>, which runs on fictional data.
+  </footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var ICON = {
+    name: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6.5l2.6 2.6L10 3.5"/></svg>',
+    lesson: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6h8M7 3l3 3-3 3"/></svg>',
+    'new': '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 2.5v4.2M6 9.4v.1"/></svg>'
+  };
+  var TAG = { name: 'Store name matched', lesson: 'Lesson in prompt', 'new': 'New here, needs a look' };
+
+  /* ---------- walkthrough data ---------- */
+  var RECEIPTS = [
+    { label: 'Receipt 1', when: 'First visit', date: '03/03', total: '15.44', known: 0,
+      lines: [['ORG BNNA', '1.47', 'ban'], ['GT KOMB GNGR', '7.98', 'kom', '2 @ 3.99'], ['HASS AVOC BAG', '5.99', 'avo']] },
+    { label: 'Receipt 2', when: 'Two weeks later', date: '03/17', total: '24.37', known: 3,
+      lines: [['ORG BNNA', '1.62', 'ban'], ['GT KOMB GNGR', '11.97', 'kom', '3 @ 3.99'], ['HASS AVOC BAG', '5.99', 'avo'], ['OAT MLK BARISTA', '4.79', 'oat']] },
+    { label: 'Receipt 3', when: 'A month later', date: '04/02', total: '27.14', known: 4,
+      lines: [['OAT MLK BARISTA', '4.79', 'oat'], ['ORG BNNA', '1.38', 'ban'], ['HASS AVOC BAG', '6.49', 'avo'], ['GT KOMB GNGR', '7.98', 'kom', '2 @ 3.99'], ['SOURDGH LOAF', '6.50', 'sdl']] }
+  ];
+  var N = { ban: 'Organic Bananas', kom: "GT's Gingerade Kombucha", avo: 'Hass Avocados, bag of 4', oat: 'Oat Milk, Barista Edition' };
+  var LESSONS = [
+    "Extracted name 'Org Bnna' was corrected to 'Organic Bananas'.",
+    "Extracted name 'GT Komb Gngr' was corrected to 'GT's Gingerade Kombucha'.",
+    "Extracted name 'Hass Avoc Bag' was corrected to 'Hass Avocados, bag of 4'.",
+    "quantity for 'GT's Gingerade Kombucha' was corrected from '1' to '2'.",
+    "price for 'GT's Gingerade Kombucha' (a line of 2) was corrected from '7.98' to '3.99'.",
+    "Extracted name 'Oat Mlk Barista' was corrected to 'Oat Milk, Barista Edition'."
+  ];
+  var NAMES = [['org bnna', N.ban], ['gt komb gngr', N.kom], ['hass avoc bag', N.avo], ['oat mlk barista', N.oat]];
+
+  // row: {raw | name, was, qty, qtyWas, each, eachWas, tags}
+  var STEPS = [
+    { r: 0, title: 'A receipt is scanned',
+      text: 'The model reads what the store printed. Abbreviations come through as they are, and a line of two kombuchas is read as one item at $7.98.',
+      rows: [{ raw: 'Org Bnna', qty: 1, each: '1.47' }, { raw: 'GT Komb Gngr', qty: 1, each: '7.98' }, { raw: 'Hass Avoc Bag', qty: 1, each: '5.99' }],
+      lessons: 0, names: 0 },
+    { r: 0, title: 'It is corrected once, in review',
+      text: 'Three names are spelled out, the kombucha quantity goes from 1 to 2, and its price from $7.98 to $3.99 each. Five edits, about a minute of work.',
+      rows: [{ name: N.ban, was: 'Org Bnna', qty: 1, each: '1.47' }, { name: N.kom, was: 'GT Komb Gngr', qty: 2, qtyWas: 1, each: '3.99', eachWas: '7.98' }, { name: N.avo, was: 'Hass Avoc Bag', qty: 1, each: '5.99' }],
+      lessons: 0, names: 0 },
+    { r: 0, title: 'Saving the review writes two kinds of memory',
+      text: 'Each edit becomes a lesson: what the model read, and what it should have been. Separately, the store’s printed text for every saved line is tied to the item it turned out to be.',
+      rows: [{ name: N.ban, qty: 1, each: '1.47' }, { name: N.kom, qty: 2, each: '3.99' }, { name: N.avo, qty: 1, each: '5.99' }],
+      lessons: 5, names: 3, freshL: 0, freshN: 0 },
+    { r: 1, title: 'The next receipt arrives mostly fixed', hit: ['ban', 'kom', 'avo'],
+      text: 'The lessons ride along in the prompt, showing the model how this store writes names, quantities and prices. Then each printed line is looked up in the store’s names. Three of four lines need no edits. The oat milk has never been seen, so it waits for review.',
+      rows: [{ name: N.ban, qty: 1, each: '1.62', tags: ['name'] }, { name: N.kom, qty: 3, each: '3.99', tags: ['name', 'lesson'] }, { name: N.avo, qty: 1, each: '5.99', tags: ['name'] }, { raw: 'Oat Mlk Barista', qty: 1, each: '4.79', tags: ['new'] }],
+      lessons: 5, names: 3, usedL: [0, 1, 2, 3, 4], usedN: [0, 1, 2] },
+    { r: 1, title: 'One fix, and the memory grows again',
+      text: 'The only edit this time is the oat milk’s name. Saving adds one lesson and one store name. The review that took five edits last time took one.',
+      rows: [{ name: N.ban, qty: 1, each: '1.62' }, { name: N.kom, qty: 3, each: '3.99' }, { name: N.avo, qty: 1, each: '5.99' }, { name: N.oat, was: 'Oat Mlk Barista', qty: 1, each: '4.79' }],
+      lessons: 6, names: 4, freshL: 5, freshN: 3 },
+    { r: 2, title: 'By the third trip, review is mostly a glance', hit: ['oat', 'ban', 'avo', 'kom'],
+      text: 'Four of five lines are recognised, including the oat milk fixed two weeks ago. Only the sourdough is new. First-time items always need a look, so the work never reaches zero, but it keeps shrinking.',
+      rows: [{ name: N.oat, qty: 1, each: '4.79', tags: ['name'] }, { name: N.ban, qty: 1, each: '1.38', tags: ['name'] }, { name: N.avo, qty: 1, each: '6.49', tags: ['name'] }, { name: N.kom, qty: 2, each: '3.99', tags: ['name', 'lesson'] }, { raw: 'Sourdgh Loaf', qty: 1, each: '6.50', tags: ['new'] }],
+      lessons: 6, names: 4, usedL: [0, 1, 2, 3, 4, 5], usedN: [0, 1, 2, 3] }
+  ];
+
+  var step = 0;
+
+  function renderTabs() {
+    var s = STEPS[step];
+    $('tabs').innerHTML = RECEIPTS.map(function (r, i) {
+      var first = STEPS.findIndex(function (x) { return x.r === i; });
+      var seen = step >= first;
+      var meter = r.lines.map(function (_, k) { return '<i class="' + (seen && k < r.known ? 'on' : '') + '"></i>'; }).join('');
+      var score = seen ? r.known + ' of ' + r.lines.length + ' lines recognised' : '';
+      return '<button class="tab" role="tab" type="button" aria-selected="' + (s.r === i) + '" data-step="' + first + '">' +
+        '<b>' + r.label + '</b><small>' + r.when + '</small><div class="meter" aria-hidden="true">' + meter + '</div><div class="score">' + score + '</div></button>';
+    }).join('');
+  }
+
+  function renderPaper() {
+    var s = STEPS[step], r = RECEIPTS[s.r], hit = s.hit || [];
+    $('paper').innerHTML = '<div class="paper"><div class="store">CORNER MARKET</div><div class="date">' + r.date + ' · REG 2</div><div class="rule"></div>' +
+      r.lines.map(function (l) {
+        var h = hit.indexOf(l[2]) >= 0 ? ' hit' : '';
+        return '<div class="pl' + h + '"><span>' + l[0] + '</span><span>' + l[1] + '</span></div>' + (l[3] ? '<div class="pl sub2' + h + '"><span>' + l[3] + '</span></div>' : '');
+      }).join('') +
+      '<div class="rule"></div><div class="pl tot"><span>TOTAL</span><span>' + r.total + '</span></div></div>';
+  }
+
+  function cell(now, was, money) {
+    var f = function (v) { return money ? '$' + v : v; };
+    return was === undefined ? f(now) : '<span class="was">' + f(was) + '</span><span class="now fresh">' + f(now) + '</span>';
+  }
+
+  function renderReview() {
+    var s = STEPS[step];
+    $('review').innerHTML = '<table class="review"><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Each</th></tr></thead><tbody>' +
+      s.rows.map(function (row) {
+        var name = row.raw ? '<span class="raw">' + esc(row.raw) + '</span>'
+          : row.was ? '<span class="was raw">' + esc(row.was) + '</span><span class="now fresh">' + esc(row.name) + '</span>' : esc(row.name);
+        var tags = (row.tags || []).map(function (t) { return '<span class="tag ' + t + ' fresh">' + ICON[t] + TAG[t] + '</span>'; }).join('');
+        return '<tr><td>' + name + (tags ? '<div class="tags">' + tags + '</div>' : '') + '</td><td class="n">' + cell(row.qty, row.qtyWas) + '</td><td class="n">' + cell(row.each, row.eachWas, true) + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+
+  function list(items, n, fresh, used, fmt) {
+    if (!n) return '<div class="empty">Nothing yet.</div>';
+    return '<ul>' + items.slice(0, n).map(function (it, i) {
+      var c = (fresh !== undefined && i >= fresh ? 'fresh ' : '') + (used && used.indexOf(i) >= 0 ? 'used' : '');
+      return '<li class="' + c + '">' + fmt(it) + '</li>';
+    }).join('') + '</ul>';
+  }
+
+  function renderMemory() {
+    var s = STEPS[step];
+    $('memory').innerHTML =
+      '<div class="mem"><h4>Lessons <span>' + s.lessons + '</span></h4><p>Sent to the model with the next scan from this store. The prompt holds the ten most recent.</p>' +
+      list(LESSONS, s.lessons, s.freshL, s.usedL, esc) + '</div>' +
+      '<div class="mem"><h4>Store names <span>' + s.names + '</span></h4><p>What Corner Market prints, and the item it means. Kept permanently, matched exactly — or even with a single-letter thermal typo (while keeping numbers strict).</p>' +
+      list(NAMES, s.names, s.freshN, s.usedN, function (p) { return '<code>' + esc(p[0]) + '</code> → ' + esc(p[1]); }) + '</div>';
+  }
+
+  function render() {
+    var s = STEPS[step];
+    renderTabs(); renderPaper(); renderReview(); renderMemory();
+    $('cap-h').textContent = s.title;
+    $('cap-p').textContent = s.text;
+    $('count').textContent = (step + 1) + ' / ' + STEPS.length;
+    $('prev').disabled = step === 0;
+    $('next').textContent = step === STEPS.length - 1 ? 'Start over' : 'Next';
+  }
+  function go(n) { step = (n + STEPS.length) % STEPS.length; render(); }
+  $('prev').addEventListener('click', function () { if (step > 0) go(step - 1); });
+  $('next').addEventListener('click', function () { go(step + 1); });
+  $('tabs').addEventListener('click', function (e) {
+    var t = e.target.closest('.tab'); if (t) go(+t.dataset.step);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.target.closest('summary, a')) return;
+    if (e.key === 'ArrowRight' && step < STEPS.length - 1) go(step + 1);
+    if (e.key === 'ArrowLeft' && step > 0) go(step - 1);
+  });
+  render();
+
+  /* ---------- charts (measured data) ---------- */
+  var GROWTH = [[0,0],[12,86],[24,178],[36,259],[48,321],[60,379],[72,413],[84,452],[96,500],[108,546],[120,559],[132,613],[144,693],[156,776],[168,868],[180,914],[192,946],[204,1003],[216,1056],[228,1101],[240,1137],[252,1178],[264,1221],[276,1250],[288,1349],[300,1443],[312,1484],[324,1578],[336,1625],[348,1659],[360,1704],[372,1737],[384,1781],[396,1851],[408,1940],[420,1971],[432,2060],[444,2147],[456,2203],[457,2205]];
+  var VISITS = [
+    { k: '1st', lines: 244, seen: 0.0, off: 68.4, on: 68.9 },
+    { k: '2–5', lines: 357, seen: 27.7, off: 52.7, on: 72.0 },
+    { k: '6–10', lines: 503, seen: 34.4, off: 57.1, on: 76.3 },
+    { k: '11–20', lines: 631, seen: 44.2, off: 49.0, on: 77.5 },
+    { k: '21–40', lines: 965, seen: 42.3, off: 45.8, on: 76.9 },
+    { k: '41+', lines: 1673, seen: 65.0, off: 49.6, on: 86.5 }
+  ];
+  var NS = 'http://www.w3.org/2000/svg';
+  var fmtN = function (n) { return n.toLocaleString('en-US'); };
+  function el(tag, attrs, parent, text) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = text;
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function frame(host, H) {
+    host.innerHTML = '';
+    var W = Math.max(280, host.clientWidth);
+    var svg = el('svg', { viewBox: '0 0 ' + W + ' ' + H, height: H, role: 'img' }, host);
+    var tip = document.createElement('div'); tip.className = 'tip'; host.appendChild(tip);
+    return { W: W, svg: svg, tip: tip };
+  }
+  function place(tip, host, x, y) {
+    tip.style.opacity = 1;
+    var w = tip.offsetWidth, left = x + 12;
+    if (left + w > host.clientWidth) left = x - w - 12;
+    tip.style.left = Math.max(0, left) + 'px';
+    tip.style.top = Math.max(0, y - tip.offsetHeight - 10) + 'px';
+  }
+  function pointerX(svg, e) { var b = svg.getBoundingClientRect(); return e.clientX - b.left; }
+
+  function chartA() {
+    var host = $('chart-a'), H = 260, f = frame(host, H), W = f.W, svg = f.svg;
+    svg.setAttribute('aria-label', 'Store names known rises from 0 to 2,205 over 457 receipts.');
+    var m = { l: 44, r: 52, t: 14, b: 34 }, x0 = m.l, x1 = W - m.r, y0 = H - m.b, y1 = m.t;
+    var X = function (v) { return x0 + (x1 - x0) * v / 457; }, Y = function (v) { return y0 - (y0 - y1) * v / 2400; };
+    [0, 500, 1000, 1500, 2000].forEach(function (v) {
+      el('line', { x1: x0, x2: x1, y1: Y(v), y2: Y(v), stroke: 'var(--line)', 'stroke-width': 1 }, svg);
+      el('text', { x: x0 - 8, y: Y(v) + 4, 'text-anchor': 'end' }, svg, fmtN(v));
+    });
+    [0, 100, 200, 300, 400].forEach(function (v) { el('text', { x: X(v), y: y0 + 18, 'text-anchor': 'middle' }, svg, v); });
+    el('text', { x: x1, y: H - 2, 'text-anchor': 'end' }, svg, 'receipts reviewed');
+    var d = GROWTH.map(function (p, i) { return (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1); }).join(' ');
+    el('path', { d: d + ' L' + X(457) + ' ' + y0 + ' L' + x0 + ' ' + y0 + ' Z', fill: 'var(--mem)', opacity: .14 }, svg);
+    el('path', { d: d, fill: 'none', stroke: 'var(--mem)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
+    el('circle', { cx: X(457), cy: Y(2205), r: 4, fill: 'var(--mem)', stroke: 'var(--card)', 'stroke-width': 2 }, svg);
+    el('text', { x: X(457) + 8, y: Y(2205) + 4, 'class': 'lab' }, svg, '2,205');
+    var cross = el('line', { y1: y1, y2: y0, stroke: 'var(--muted)', 'stroke-width': 1, opacity: 0 }, svg);
+    var dot = el('circle', { r: 4, fill: 'var(--mem)', stroke: 'var(--card)', 'stroke-width': 2, opacity: 0 }, svg);
+    var hit = el('rect', { x: x0, y: y1, width: x1 - x0, height: y0 - y1, fill: 'transparent' }, svg);
+    function move(e) {
+      var v = (pointerX(svg, e) - x0) / (x1 - x0) * 457, best = GROWTH[0];
+      GROWTH.forEach(function (p) { if (Math.abs(p[0] - v) < Math.abs(best[0] - v)) best = p; });
+      var px = X(best[0]), py = Y(best[1]);
+      cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('opacity', .6);
+      dot.setAttribute('cx', px); dot.setAttribute('cy', py); dot.setAttribute('opacity', 1);
+      f.tip.innerHTML = '<b>After ' + best[0] + ' receipts</b>' + fmtN(best[1]) + ' store names known';
+      place(f.tip, host, px, py);
+    }
+    function out() { cross.setAttribute('opacity', 0); dot.setAttribute('opacity', 0); f.tip.style.opacity = 0; }
+    hit.addEventListener('pointermove', move); hit.addEventListener('pointerdown', move); hit.addEventListener('pointerleave', out);
+  }
+
+  function chartB() {
+    var host = $('chart-b'), H = 260, f = frame(host, H), W = f.W, svg = f.svg;
+    svg.setAttribute('aria-label', 'Share of lines with the right name before review. With store memory it rises from 69% on a first visit to 87% after 41 or more visits; without, it sits around 50%.');
+    var m = { l: 44, r: 46, t: 14, b: 34 }, x0 = m.l, x1 = W - m.r, y0 = H - m.b, y1 = m.t, n = VISITS.length;
+    var X = function (i) { return x0 + (x1 - x0) * (i + .5) / n; }, Y = function (v) { return y0 - (y0 - y1) * (v - 40) / 60; };
+    [40, 60, 80, 100].forEach(function (v) {
+      el('line', { x1: x0, x2: x1, y1: Y(v), y2: Y(v), stroke: 'var(--line)', 'stroke-width': 1 }, svg);
+      el('text', { x: x0 - 8, y: Y(v) + 4, 'text-anchor': 'end' }, svg, v + '%');
+    });
+    VISITS.forEach(function (v, i) { el('text', { x: X(i), y: y0 + 18, 'text-anchor': 'middle' }, svg, v.k); });
+    el('text', { x: x1, y: H - 2, 'text-anchor': 'end' }, svg, 'visit to the same store');
+    var path = function (key) { return VISITS.map(function (v, i) { return (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v[key]).toFixed(1); }).join(' '); };
+    var back = VISITS.slice().reverse().map(function (v, i) { return 'L' + X(n - 1 - i).toFixed(1) + ' ' + Y(v.off).toFixed(1); }).join(' ');
+    el('path', { d: path('on') + ' ' + back + ' Z', fill: 'var(--mem)', opacity: .12 }, svg);
+    [['off', 'var(--base)'], ['on', 'var(--mem)']].forEach(function (s) {
+      el('path', { d: path(s[0]), fill: 'none', stroke: s[1], 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
+      VISITS.forEach(function (v, i) { el('circle', { cx: X(i), cy: Y(v[s[0]]), r: 4, fill: s[1], stroke: 'var(--card)', 'stroke-width': 2 }, svg); });
+    });
+    var last = VISITS[n - 1];
+    el('text', { x: X(n - 1) + 9, y: Y(last.on) + 4, 'class': 'lab' }, svg, Math.round(last.on) + '%');
+    el('text', { x: X(n - 1) + 9, y: Y(last.off) + 4, 'class': 'lab' }, svg, Math.round(last.off) + '%');
+    var cross = el('line', { y1: y1, y2: y0, stroke: 'var(--muted)', 'stroke-width': 1, opacity: 0 }, svg);
+    var hit = el('rect', { x: x0, y: y1, width: x1 - x0, height: y0 - y1 + 22, fill: 'transparent' }, svg);
+    function move(e) {
+      var i = Math.min(n - 1, Math.max(0, Math.floor((pointerX(svg, e) - x0) / (x1 - x0) * n))), v = VISITS[i];
+      cross.setAttribute('x1', X(i)); cross.setAttribute('x2', X(i)); cross.setAttribute('opacity', .6);
+      f.tip.innerHTML = '<b>' + (i ? 'Visits ' + v.k : 'First visit') + '</b>' +
+        '<i style="background:var(--mem)"></i>With store names ' + v.on.toFixed(1) + '%<br>' +
+        '<i style="background:var(--base)"></i>Without ' + v.off.toFixed(1) + '%<br>' +
+        v.seen.toFixed(0) + '% of lines seen before · ' + fmtN(v.lines) + ' lines';
+      place(f.tip, host, X(i), Y(v.on));
+    }
+    function out() { cross.setAttribute('opacity', 0); f.tip.style.opacity = 0; }
+    hit.addEventListener('pointermove', move); hit.addEventListener('pointerdown', move); hit.addEventListener('pointerleave', out);
+  }
+
+  $('table-a').innerHTML = '<table><thead><tr><th>Receipts reviewed</th><th>Store names known</th></tr></thead><tbody>' +
+    GROWTH.filter(function (p, i) { return i % 4 === 0 || i === GROWTH.length - 1; }).map(function (p) { return '<tr><td>' + p[0] + '</td><td>' + fmtN(p[1]) + '</td></tr>'; }).join('') + '</tbody></table>';
+  $('table-b').innerHTML = '<table><thead><tr><th>Visit</th><th>Lines</th><th>Seen before</th><th>Without</th><th>With</th></tr></thead><tbody>' +
+    VISITS.map(function (v) { return '<tr><td>' + v.k + '</td><td>' + fmtN(v.lines) + '</td><td>' + v.seen.toFixed(1) + '%</td><td>' + v.off.toFixed(1) + '%</td><td>' + v.on.toFixed(1) + '%</td></tr>'; }).join('') + '</tbody></table>';
+
+  function charts() { chartA(); chartB(); }
+  charts();
+  var t; window.addEventListener('resize', function () { clearTimeout(t); t = setTimeout(charts, 120); });
+})();
+</script>
+</body>
+</html>
