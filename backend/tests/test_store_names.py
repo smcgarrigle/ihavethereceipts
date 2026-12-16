@@ -466,3 +466,46 @@ def test_the_backfill_writes_nothing_without_apply(db, backfill_script, monkeypa
     finally:
         check.close()
     assert "Preview only" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# Guarded 1-character thermal-jitter fallback
+# ---------------------------------------------------------------------------
+
+
+def test_one_char_jitter_matches_same_store_alias(db):
+    rainbow = _store(db, "Rainbow Grocery")
+    flour = _item(db, "Whole Wheat Bread Flour")
+    _remember(db, _saved(db, rainbow, [(flour, "WW BREAD FLOUR", 2.99)]))
+
+    # Single-character OCR typo on an >=8-char alias resolves to the same item.
+    found = item_for(db, rainbow.id, "WM BREAD FLOUR")
+    assert found is not None and found.id == flour.id
+
+
+def test_one_char_jitter_rejects_short_names(db):
+    costco = _store(db)
+    pork = _item(db, "Pork")
+    _remember(db, _saved(db, costco, [(pork, "PORK", 5.99)]))
+
+    assert item_for(db, costco.id, "CORK") is None
+
+
+def test_one_char_jitter_rejects_digit_differences(db):
+    fresh = _store(db, "Amazon Fresh")
+    strawberries_2lb = _item(db, "Strawberries, 2 Lb")
+    _remember(db, _saved(db, fresh, [(strawberries_2lb, "STRAWBERRIES, 2 LB", 5.99)]))
+
+    # Never confuse different pack sizes/weights even though edit distance is 1.
+    assert item_for(db, fresh.id, "STRAWBERRIES, 1 LB") is None
+
+
+def test_one_char_jitter_rejects_ambiguous_ties(db):
+    costco = _store(db)
+    item_a = _item(db, "Organic Berry Mix A")
+    item_b = _item(db, "Organic Berry Mix B")
+    _remember(db, _saved(db, costco, [(item_a, "ORG BERRY MIX A", 9.99)]))
+    _remember(db, _saved(db, costco, [(item_b, "ORG BERRY MIX B", 9.99)]))
+
+    # Distance 1 to both "org berry mix a" and "org berry mix b" -> must not guess.
+    assert item_for(db, costco.id, "ORG BERRY MIX C") is None

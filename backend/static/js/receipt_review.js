@@ -6,8 +6,17 @@
 
 // CRV is its own line on a receipt, added on top of the item price, so the
 // review page keeps it in the CRV section rather than inside an item.
+function isCrvLabel(text) {
+    const upper = (text || '').toUpperCase();
+    return (
+        upper.includes('CRV') ||
+        upper.includes('CA REDEMP') ||
+        upper.includes('REDEMPTION VALUE')
+    );
+}
+
 function isCrvFee(fee) {
-    return fee.type === 'crv' || (fee.description || '').toUpperCase().includes('CRV');
+    return fee.type === 'crv' || isCrvLabel(fee.description);
 }
 
 function crvRowFromFee(fee) {
@@ -130,9 +139,9 @@ function receiptReview(config) {
             // Split CRV items from main list cleanly without proxy mutations
             this.crv_items = [
                 ...extractedCrvItems,
-                ...processedItems.filter(item => item.name && item.name.toUpperCase().includes('CRV'))
+                ...processedItems.filter(item => item.name && isCrvLabel(item.name))
             ];
-            this.items = processedItems.filter(item => !(item.name && item.name.toUpperCase().includes('CRV')));
+            this.items = processedItems.filter(item => !(item.name && isCrvLabel(item.name)));
             this.updateDocumentTitle();
         },
 
