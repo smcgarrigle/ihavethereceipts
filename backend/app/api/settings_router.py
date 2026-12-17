@@ -202,7 +202,7 @@ def _corrections_context(
     show: str = "",
 ) -> dict[str, Any]:
     """Shared context for the corrections page and its action fragments."""
-    from app.models import Store
+    from app.models import OcrCorrection, Store
     from app.services.correction_service import (
         DISTRIBUTION_BIN,
         INPUT_TYPES,
@@ -271,7 +271,17 @@ def _corrections_context(
         "action_qs": _corrections_query_string(
             **filters, show="all" if chosen_show == "all" else ""
         ),
-        "stores": [name for (name,) in db.query(Store.name).order_by(Store.name).all()],
+        "stores": sorted(
+            {
+                name
+                for (name,) in db.query(Store.name)
+                .join(OcrCorrection, OcrCorrection.store_id == Store.id)
+                .distinct()
+                .all()
+            }
+            | ({chosen_store} if chosen_store else set()),
+            key=str.lower,
+        ),
         "input_types": INPUT_TYPES,
         "chosen_store": chosen_store,
         "chosen_type": chosen_type,

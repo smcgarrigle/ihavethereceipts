@@ -4,25 +4,14 @@
 
 ## 🟡 Near-Term Backlog
 
-### 1. Housekeeping — How Correction Memory Works
-- [ ] **How It Learns Explainer**: Wire in, relocate, or archive the untracked `backend/static/how-it-learns.html` page documenting how the OCR correction memory loop learns from human reviews.
-
-### 2. Corrections Polish & OCR Quality
-- [ ] **Paired Cohort Evals (`--cohorts` & `--show-misses`)**: Upgrade `backend/scripts/ocr_eval.py` with drift-free paired replay (empty memory via `original_ocr_name` vs. strictly chronological `id < N` memory with zero leakage) and miss reporting to measure memory lift per store and format.
-- [ ] **Costco OCR Accuracy Gaps**: Address item-code over-helping, CRV deposit and instant-rebate line folding, and 1-character thermal-print jitter (with a corpus-calibrated fuzzy-match threshold), verified by drops in edits per 10 items.
-- [ ] **Prune Noisy Bulk Quantity Lessons**: Suppress or clean up one-off `0.xx → 1.0` bulk quantity rows in `ocr_corrections` so they stop crowding out real name/price lessons in store prompt budgets.
-
-### 3. Settings Polish
-- [ ] **Filter Store Dropdown on `/settings/corrections`**: Scope `_corrections_context()` so the Store filter only lists stores that actually have learned corrections.
-
-### 4. Barcode Scanning
+### 1. Barcode Scanning
 - [ ] **Barcode Scanning**: Mobile camera integration pulling product metadata from OpenFoodFacts for zero-friction scanning and packaging metadata lookup.
 
-### 5. Dynamic Trends & Dashboards
+### 2. Dynamic Trends & Dashboards
 - [ ] **Interactive Chart Controllers**: Dropdown filters by date range, store, or category. Use `hx-push-url="true"` to keep state bookmarkable.
 - [ ] **Shopping Habits Gallery**: Recurring trend charts with improved signal/noise filtering.
 
-### 6. Custom Category Lenses
+### 3. Custom Category Lenses
 Let users create personally meaningful categories (e.g. "Protein-Maxxing") that cut across canonical lines. The data model and charts already support it — the work is UX only.
 
 - [ ] **Per-category item list with checkboxes** + bulk "move to…" + "create category from selection".
@@ -30,10 +19,10 @@ Let users create personally meaningful categories (e.g. "Protein-Maxxing") that 
 - [ ] **Prerequisite**: Retire or redirect the orphaned `/categories` page left unlinked by the nav redesign.
 - [ ] **Later**: Feedback-loop taxonomy learning so new item variants land in user lenses automatically.
 
-### 7. UI/UX Refinements
+### 4. UI/UX Refinements
 - [ ] **Mobile Slide-out Drawers**: HTMX-powered slide-up drawers for Item Insights on mobile, replacing full-page navigations.
 
-### 8. Automation & Scalability
+### 5. Automation & Scalability
 - [ ] **Household Support**: Individual accounts with shared or separate grocery databases.
 - [ ] **Cross-Device Sync (Offline-First)**: PWA with IndexedDB for offline scanning; syncs back to server on reconnect.
 
@@ -55,6 +44,16 @@ Let users create personally meaningful categories (e.g. "Protein-Maxxing") that 
 ---
 
 ## 🏛️ Completed Milestones Archive
+
+<details>
+<summary><b>Evals, OCR Quality &amp; Corrections Polish (Dec 2026)</b></summary>
+
+- **Drift-Free Paired Cohort Evals (`scripts/ocr_eval.py --cohorts --show-misses`)**: Chronological `id < N` paired replay (empty memory via `original_ocr_name` vs. earlier-receipts-only memory, zero leakage) proving `+28.9%` exact-match lift (`50.8% → 79.7%`) and `-2.84` edits/10 (`5.8 → 3.0`) across 457 receipts.
+- **Costco CRV &amp; 1-Char Thermal Jitter (`receipt_review.js`, `store_names.py`)**: Extended review CRV detection to `CA REDEMP VA` / `CA Redemption Value` and added a corpus-calibrated 1-character Levenshtein alias fallback (`len >= 8`, identical digits, unique match — 29 hits, 0 wrong-product collisions).
+- **Bulk Quantity Normalization &amp; Lesson Pruning (`ocr.py`, `correction_service.py`)**: Normalized weight-priced bulk items to `quantity = 1`, guarded against recording one-off `0.xx → 1.0` bulk quantity lessons, and pruned 64 noisy rows from `ocr_corrections`.
+- **Settings &amp; Explainer Polish**: Filtered `/settings/corrections` Store dropdown to stores with learned corrections, updated `backend/static/how-it-learns.html` with live 457-receipt charts, linked it from `/settings/corrections`, and added a plain-English proof section to `README.md`.
+
+</details>
 
 <details>
 <summary><b>TruePriceMemory Browser Extension (Oct 2026)</b></summary>
@@ -220,4 +219,4 @@ Let users create personally meaningful categories (e.g. "Protein-Maxxing") that 
 </details>
 
 ---
-*Last Updated: December 14, 2026*
+*Last Updated: December 16, 2026*
