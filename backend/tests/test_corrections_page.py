@@ -216,14 +216,18 @@ def test_an_unknown_input_type_shows_everything(client, db):
     assert "Whole Milk" in response.text
 
 
-def test_the_store_list_offers_every_store(client, db):
-    _store(db)
-    _store(db, "Safeway")
+def test_the_store_list_offers_stores_with_corrections(client, db):
+    costco = _store(db)
+    safeway = _store(db, "Safeway")
+    _store(db, "Unused Store")
+    _lesson(db, _receipt(db, costco))
+    _lesson(db, _receipt(db, safeway), "MLK", "Whole Milk")
 
     soup = BeautifulSoup(client.get(PAGE).text, "html.parser")
     options = [o.get("value") for o in soup.find(id="filter-store").find_all("option")]
 
     assert "" in options and "Costco" in options and "Safeway" in options
+    assert "Unused Store" not in options
 
 
 # ---------------------------------------------------------------------------
@@ -621,3 +625,69 @@ def test_the_chart_is_left_out_when_there_is_nothing_to_draw(client):
 
     assert soup.find("canvas", id="correctionsChart") is None
     assert soup.find(id="corrections-by-source") is None
+
+
+def test_corrections_page_links_how_it_learns_explainer(client):
+    soup = BeautifulSoup(client.get(PAGE).text, "html.parser")
+    link = soup.find("a", href="/static/how-it-learns.html")
+    assert link is not None
+
+
+def test_store_dropdown_only_lists_stores_with_learned_corrections(client, db):
+    costco = _store(db, "Costco")
+    _store(db, "Empty Store With No Lessons")
+    _lesson(db, _receipt(db, costco))
+
+    soup = BeautifulSoup(client.get(PAGE).text, "html.parser")
+    options = [opt.get_text(strip=True) for opt in soup.select("#filter-store option")]
+    assert "Costco" in options
+    assert "Empty Store With No Lessons" not in options
+
+
+def test_fractional_bulk_quantity_fix_is_not_recorded_as_correction(db):
+    """One-off bulk weight-in-qty fixes (0.72 -> 1.0) must not pollute ocr_corrections."""
+    import json
+    from types import SimpleNamespace
+
+    from app.services.correction_service import record_corrections
+
+    rainbow = _store(db, "Rainbow Grocery")
+    receipt = Receipt(
+        status="completed",
+        store_id=rainbow.id,
+        image_path="/data/uploads/r.jpg",
+        ocr_data=json.dumps(
+            {
+                "items": [
+                    {
+                        "name": "Sesame Sticks Salted",
+                        "quantity": 0.72,
+                        "weight": 0.72,
+                        "unit_type": "lb",
+                        "final_price": 4.74,
+                    },
+                    {
+                        "name": "Olipop Cherry Cola",
+                        "quantity": 1,
+                        "final_price": 3.48,
+                    },
+                ]
+            }
+        ),
+    )
+    db.add(receipt)
+    db.commit()
+
+    reviewed = [
+        SimpleNamespace(name="Sesame Sticks Salted", quantity=1.0, final_price=4.74),
+        SimpleNamespace(name="Olipop Cherry Cola", quantity=2.0, final_price=3.48),
+    ]
+    record_corrections(db, receipt, reviewed)
+    db.commit()
+
+    qty_rows = db.query(OcrCorrection).filter_by(receipt_id=receipt.id, field="quantity").all()
+    # Fractional 0.72 -> 1.0 is skipped; genuine integer 1 -> 2 is still recorded.
+    assert len(qty_rows) == 1
+    assert qty_rows[0].item_context == "Olipop Cherry Cola"
+    assert qty_rows[0].ai_value == "1"
+    assert qty_rows[0].approved_value == "2.0"

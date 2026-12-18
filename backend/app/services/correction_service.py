@@ -115,6 +115,28 @@ def is_deposit_correction(
     return is_deposit_line(ai_value) or is_deposit_line(approved_value)
 
 
+def is_fractional_bulk_quantity_correction(
+    field: str,
+    ai_value: object,
+    approved_value: object,
+) -> bool:
+    """True for one-off bulk weight-in-quantity fixes like ``0.72 -> 1.0``.
+
+    Stores with bulk bins (e.g. Rainbow Grocery) print measured weights in the
+    quantity column. Each weight is a different random decimal, so storing
+    ``0.72 -> 1.0`` never generalizes and crowds out real name/price lessons in
+    the prompt budget. Bulk normalization is handled deterministically in ocr.py.
+    """
+    if field != "quantity":
+        return False
+    try:
+        ai_num = float(str(ai_value))
+        approved_num = float(str(approved_value))
+    except (TypeError, ValueError):
+        return False
+    return abs(approved_num - 1.0) < 1e-4 and abs(ai_num - round(ai_num)) > 1e-4
+
+
 def _about_deposit(correction: OcrCorrection) -> bool:
     return is_deposit_correction(
         correction.field,
@@ -671,6 +693,8 @@ def record_corrections(db: Session, receipt, reviewed_items: list) -> int:
 
         def add(field, ai_value, approved_value, item_context=None, quantity=None):
             if is_deposit_correction(field, ai_value, approved_value, item_context):
+                return
+            if is_fractional_bulk_quantity_correction(field, ai_value, approved_value):
                 return
             # The key is computed from the bounded values actually stored, so a
             # backfill reading the stored row produces the same key.
