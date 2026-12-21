@@ -4,8 +4,8 @@
 
 ## 🟡 Near-Term Backlog
 
-### 1. OCR Pipeline — PDF-to-PNG Rendering
-- [ ] **Convert PDFs to PNGs for Vision OCR**: Evaluate rendering all incoming PDF receipts to high-DPI PNG images before OCR (instead of text-only/native PDF parsing) to improve layout, discount, and multi-column accuracy — benchmarked against the current PDF path using `scripts/ocr_eval.py --live`.
+### 1. OCR Pipeline — PDF Fast-Path Polish
+- [ ] **Polish `backend/app/services/pdf_parser.py` for Whole Foods & Amazon Fresh PDFs**: A 15-PDF A/B benchmark (Dec 2026) evaluated converting all PDFs to 300-DPI PNGs for Vision OCR and found it was a net regression vs. the current `pdfplumber` → JPEG pipeline (`91.2%` vs. `94.7%` price accuracy, `8.92` vs. `6.75` edits/10, `3×` slower, and an exact tie vs. JPEG on Vision-fallback PDFs). Keep the current pipeline and instead fix the remaining missed lines/totals directly in `pdf_parser.py` (instant, deterministic, zero API cost).
 
 ### 2. Barcode Scanning
 - [ ] **Barcode Scanning**: Mobile camera integration pulling product metadata from OpenFoodFacts for zero-friction scanning and packaging metadata lookup.
@@ -222,4 +222,4 @@ Let users create personally meaningful categories (e.g. "Protein-Maxxing") that 
 </details>
 
 ---
-*Last Updated: December 16, 2026*
+*Last Updated: December 20, 2026*
