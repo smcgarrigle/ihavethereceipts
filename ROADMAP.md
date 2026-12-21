@@ -4,14 +4,17 @@
 
 ## 🟡 Near-Term Backlog
 
-### 1. Barcode Scanning
+### 1. OCR Pipeline — PDF Fast-Path Polish
+- [ ] **Polish `backend/app/services/pdf_parser.py` for Whole Foods & Amazon Fresh PDFs**: A 15-PDF A/B benchmark (Dec 2026) evaluated converting all PDFs to 300-DPI PNGs for Vision OCR and found it was a net regression vs. the current `pdfplumber` → JPEG pipeline (`91.2%` vs. `94.7%` price accuracy, `8.92` vs. `6.75` edits/10, `3×` slower, and an exact tie vs. JPEG on Vision-fallback PDFs). Keep the current pipeline and instead fix the remaining missed lines/totals directly in `pdf_parser.py` (instant, deterministic, zero API cost).
+
+### 2. Barcode Scanning
 - [ ] **Barcode Scanning**: Mobile camera integration pulling product metadata from OpenFoodFacts for zero-friction scanning and packaging metadata lookup.
 
-### 2. Dynamic Trends & Dashboards
+### 3. Dynamic Trends & Dashboards
 - [ ] **Interactive Chart Controllers**: Dropdown filters by date range, store, or category. Use `hx-push-url="true"` to keep state bookmarkable.
 - [ ] **Shopping Habits Gallery**: Recurring trend charts with improved signal/noise filtering.
 
-### 3. Custom Category Lenses
+### 4. Custom Category Lenses
 Let users create personally meaningful categories (e.g. "Protein-Maxxing") that cut across canonical lines. The data model and charts already support it — the work is UX only.
 
 - [ ] **Per-category item list with checkboxes** + bulk "move to…" + "create category from selection".
@@ -19,10 +22,10 @@ Let users create personally meaningful categories (e.g. "Protein-Maxxing") that 
 - [ ] **Prerequisite**: Retire or redirect the orphaned `/categories` page left unlinked by the nav redesign.
 - [ ] **Later**: Feedback-loop taxonomy learning so new item variants land in user lenses automatically.
 
-### 4. UI/UX Refinements
+### 5. UI/UX Refinements
 - [ ] **Mobile Slide-out Drawers**: HTMX-powered slide-up drawers for Item Insights on mobile, replacing full-page navigations.
 
-### 5. Automation & Scalability
+### 6. Automation & Scalability
 - [ ] **Household Support**: Individual accounts with shared or separate grocery databases.
 - [ ] **Cross-Device Sync (Offline-First)**: PWA with IndexedDB for offline scanning; syncs back to server on reconnect.
 
@@ -219,4 +222,4 @@ Let users create personally meaningful categories (e.g. "Protein-Maxxing") that 
 </details>
 
 ---
-*Last Updated: December 16, 2026*
+*Last Updated: December 20, 2026*
