@@ -9,13 +9,12 @@ from typing import Any
 from dotenv import load_dotenv
 from google import genai
 
-from app.core.config import settings
+from app.core.config import env_path, settings
 
-# Skipped under TESTING so .env cannot override the test environment (see
-# app/core/config.py). A bare load_dotenv() also searches parent directories,
-# so from a git worktree it would load the main checkout's .env.
+# Load the repository-root .env explicitly (same file as app/core/config.py).
+# Skipped under TESTING so .env cannot override the test environment.
 if os.getenv("TESTING") != "1":
-    load_dotenv()
+    load_dotenv(dotenv_path=env_path, override=False)
 
 logger = logging.getLogger(__name__)
 

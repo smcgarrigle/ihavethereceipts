@@ -55,3 +55,22 @@ def test_hint_is_hidden_once_dismissed(client, flags_file):
 def test_hint_absent_when_a_cloud_key_is_configured(client, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     assert "Image OCR is running on a local model" not in client.get("/").text
+
+
+@pytest.mark.usefixtures("flags_file")
+def test_gemini_backend_never_shows_local_model_notice(client, monkeypatch):
+    """When OCR_BACKEND=gemini without a key, don't claim a local model is running."""
+    monkeypatch.setenv("OCR_BACKEND", "gemini")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    body = client.get("/").text
+    assert "Image OCR is running on a local model" not in body
+    assert "GEMINI_API_KEY" in body
+
+
+@pytest.mark.usefixtures("flags_file")
+def test_gemini_backend_with_key_shows_no_ocr_banner(client, monkeypatch):
+    monkeypatch.setenv("OCR_BACKEND", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyTestKey123")
+    body = client.get("/").text
+    assert "Image OCR is running on a local model" not in body
+    assert "Gemini API key is missing" not in body

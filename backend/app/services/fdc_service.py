@@ -1,16 +1,17 @@
 import logging
 import os
+from pathlib import Path
 from typing import Any
 
 import requests
 from dotenv import load_dotenv
 from rapidfuzz import fuzz
 
-# Skipped under TESTING so .env cannot override the test environment (see
-# app/core/config.py). A bare load_dotenv() also searches parent directories,
-# so from a git worktree it would load the main checkout's .env.
+# Load the repository-root .env explicitly (same file as app/core/config.py).
+# Skipped under TESTING so .env cannot override the test environment.
+_ROOT_ENV = Path(__file__).resolve().parent.parent.parent.parent / ".env"
 if os.getenv("TESTING") != "1":
-    load_dotenv()
+    load_dotenv(dotenv_path=_ROOT_ENV, override=False)
 
 logger = logging.getLogger(__name__)
 

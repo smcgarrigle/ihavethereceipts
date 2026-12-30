@@ -262,3 +262,24 @@ def test_script_gemini_keeps_a_local_model_on_file(run_script):
     _, env = run_script("OCR_BACKEND=local\nOCR_MODEL=llava:7b\n", "3\n\n")
 
     assert "OCR_MODEL=llava:7b" in env.splitlines()
+
+
+def test_script_appends_ocr_backend_when_missing_from_existing_env(run_script):
+    """An existing .env without OCR_BACKEND= must still have OCR_BACKEND written."""
+    _, env = run_script("SECRET_KEY=abc\nGEMINI_API_KEY=x\n", "3\n\n")
+
+    assert "OCR_BACKEND=gemini" in env.splitlines()
+
+
+def test_script_warns_when_gemini_key_missing(run_script, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    out, _ = run_script("OCR_BACKEND=local\n", "3\n\n")
+
+    assert "GEMINI_API_KEY is not set" in out
+
+
+def test_script_stays_quiet_when_gemini_key_present(run_script, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    out, _ = run_script("OCR_BACKEND=local\nGEMINI_API_KEY=AIzaRealKey\n", "3\n\n")
+
+    assert "GEMINI_API_KEY is not set" not in out

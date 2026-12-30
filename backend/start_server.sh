@@ -137,7 +137,11 @@ esac
 # Update ../.env
 if [ -f "../.env" ]; then
   # Replace in place (macOS + Linux compatible)
-  sed "s/^OCR_BACKEND=.*/OCR_BACKEND=$NEW_BACKEND/" ../.env > ../.env.tmp && mv ../.env.tmp ../.env
+  if grep -q "^OCR_BACKEND=" ../.env; then
+    sed "s/^OCR_BACKEND=.*/OCR_BACKEND=$NEW_BACKEND/" ../.env > ../.env.tmp && mv ../.env.tmp ../.env
+  else
+    echo "OCR_BACKEND=$NEW_BACKEND" >> ../.env
+  fi
 
   if [ "$NEW_BACKEND" = "gemini" ]; then
     # Gemini ignores OCR_MODEL, so keep any local/OpenRouter model on file. Drop
@@ -193,6 +197,17 @@ fi
 echo ""
 echo "  ✓ OCR backend set to: $NEW_BACKEND ($NEW_MODEL)"
 echo ""
+
+if [ "$NEW_BACKEND" = "gemini" ]; then
+  GEMINI_KEY_VAL="${GEMINI_API_KEY:-$(grep -E '^GEMINI_API_KEY=' ../.env 2>/dev/null | tail -n1 | cut -d= -f2- | tr -d ' "'"'"'')}"
+  case "$GEMINI_KEY_VAL" in
+    ""|your_api_key_here|your_key_here|your-api-key|your_api_key)
+      echo -e "\033[1;31m  ✗ GEMINI_API_KEY is not set in .env — OCR will fail.\033[0m"
+      echo "    Get a free key at https://aistudio.google.com/apikey and add GEMINI_API_KEY=... to .env."
+      echo ""
+      ;;
+  esac
+fi
 
 if [ "$NEW_BACKEND" = "openrouter" ]; then
   if ! grep -qE '^OPENROUTER_API_KEY=.+' ../.env 2>/dev/null; then

@@ -72,6 +72,38 @@
     </div>
     {% endif %}
 
+    {% if show_gemini_key_warning %}
+    <!-- OCR is set to Gemini, but GEMINI_API_KEY is missing or still a placeholder. -->
+    <div class="bg-bgCard border border-borderDefault rounded-xl p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+        <div class="flex items-start space-x-3">
+            <span class="bg-bgSkeleton text-textMuted p-2 rounded-lg mt-0.5">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"></path>
+                </svg>
+            </span>
+            <div>
+                <h4 class="font-bold text-textBase">Gemini API key is missing</h4>
+                <p class="text-xs text-textMuted mt-1 leading-relaxed">
+                    Image OCR is set to
+                    <code class="bg-bgSkeleton px-1 py-0.5 rounded font-mono text-[11px]">gemini</code>,
+                    which needs <code class="bg-bgSkeleton px-1 py-0.5 rounded font-mono text-[11px]">GEMINI_API_KEY</code>
+                    in your root <code class="bg-bgSkeleton px-1 py-0.5 rounded font-mono text-[11px]">.env</code> file before receipt photos can be scanned.
+                </p>
+                <p class="text-[11px] text-textSubtle mt-1.5 font-medium">
+                    💡 Digital PDF invoices (Whole Foods, Amazon Fresh) are parsed directly and
+                    need no vision model at all.
+                </p>
+            </div>
+        </div>
+        <div class="flex items-center gap-2 flex-shrink-0">
+            <a href="/help/api-keys"
+               class="px-4 py-2 bg-bgSkeleton hover:bg-bgHover text-textBase font-bold rounded-lg text-xs uppercase tracking-wider transition-all text-center">
+                Setup guide
+            </a>
+        </div>
+    </div>
+    {% endif %}
+
     <!-- Page Header -->
     <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6">
         <div>

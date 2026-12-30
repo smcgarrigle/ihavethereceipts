@@ -114,10 +114,11 @@ def root(request: Request, db: Session = Depends(get_db)):
 
     ocr_backend = get_backend()
     show_ocr_hint = (
-        not has_gemini_key
-        and ocr_backend != "openrouter"
+        ocr_backend == "local"
+        and not has_gemini_key
         and not _load_feature_flags().get("ocr_hint_dismissed", False)
     )
+    show_gemini_key_warning = ocr_backend == "gemini" and not has_gemini_key
 
     return templates.TemplateResponse(
         request,
@@ -130,6 +131,7 @@ def root(request: Request, db: Session = Depends(get_db)):
             "is_demo": is_demo,
             "has_gemini_key": has_gemini_key,
             "show_ocr_hint": show_ocr_hint,
+            "show_gemini_key_warning": show_gemini_key_warning,
             "ocr_backend": ocr_backend,
             "ocr_backend_url": settings.OCR_BACKEND_URL,
         },

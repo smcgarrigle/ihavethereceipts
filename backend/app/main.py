@@ -14,16 +14,17 @@ from starlette.responses import Response
 from app.utils.error_pages import error_response
 from app.utils.upload_validation import media_type_for
 
-# Load environment variables. Skipped under TESTING so .env cannot override
-# the test environment (see app/core/config.py for the full rationale).
+# Load the repository-root .env explicitly (same file as app/core/config.py and
+# start_server.sh). Skipped under TESTING so .env cannot override the test
+# environment.
 #
-# override=False: variables already exported win over .env, the same rule as
-# config.py. load_dotenv() without a path searches upward, so from a git
-# worktree it finds the main checkout's .env; overriding there replaced an
-# exported DATABASE_URL (the static-demo builder's temp DB, a preview server's
-# DB copy) with the live database.
+# Passing dotenv_path avoids python-dotenv's upward search, which picked up a
+# leftover deprecated backend/.env (when run from backend/) before config.py
+# loaded the root .env, and from a git worktree walked up to the main checkout's
+# .env. override=False lets exported variables win over .env.
+_ROOT_ENV = Path(__file__).resolve().parent.parent.parent / ".env"
 if os.getenv("TESTING") != "1":
-    load_dotenv(override=False)
+    load_dotenv(dotenv_path=_ROOT_ENV, override=False)
 
 from contextlib import asynccontextmanager
 
@@ -75,11 +76,18 @@ async def lifespan(_app: FastAPI):
 
     ocr_backend = os.getenv("OCR_BACKEND", "local").lower()
     if ocr_backend == "gemini":
-        try:
-            print("Application startup: Validating Gemini models...")
-            await model_manager.ensure_models_updated()
-        except Exception as e:
-            print(f"Startup warning: Failed to check models: {e}")
+        from app.services.ocr import gemini_model_label
+        from app.utils.api_keys import configured_key
+
+        if not configured_key("GEMINI_API_KEY"):
+            print("⚠ OCR_BACKEND=gemini but GEMINI_API_KEY is not set — OCR will fail.")
+        else:
+            try:
+                print("Application startup: Validating Gemini models...")
+                await model_manager.ensure_models_updated()
+            except Exception as e:
+                print(f"Startup warning: Failed to check models: {e}")
+        print(f"Application startup: OCR backend = GEMINI ({gemini_model_label()})")
     else:
         # Show local info if local backend selected (dynamic lookup)
         from app.services.ocr import get_backend

@@ -16,12 +16,12 @@ from tenacity import (
 
 from app.services import processing_log
 
-# Ensure env vars are loaded
-env_path = Path(__file__).parent.parent.parent / ".env"
+# Load the repository-root .env explicitly (same file as app/core/config.py).
+env_path = Path(__file__).resolve().parent.parent.parent.parent / ".env"
 # Skipped under TESTING so .env cannot override the test environment (see
 # app/core/config.py).
 if os.getenv("TESTING") != "1":
-    load_dotenv(dotenv_path=env_path)
+    load_dotenv(dotenv_path=env_path, override=False)
 
 logger = logging.getLogger(__name__)
 
